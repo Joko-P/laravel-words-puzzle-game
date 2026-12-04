@@ -63,8 +63,8 @@
                     <h1 class="modal-title fs-3" id="startNewGameModalLabel">Mulai Game Baru</h1>
                 </div>
                 <div class="modal-body d-flex flex-column align-items-center justify-content-center">
-                    <div class="input-group my-3 w-50">
-                        <span class="input-group-text border-dark-subtle">Nama Sesi Game</span>
+                    <div class="input-group input-group-sm my-3 w-50">
+                        <span class="input-group-text border-dark-subtle">Nama Sesi</span>
                         <input type="text" class="form-control border-dark-subtle" id="namaSesiInput" name="namaSesi" placeholder="Nama Sesi" required>
                     </div>
                 </div>
@@ -84,8 +84,8 @@
                     <h1 class="modal-title fs-3" id="continueGameModalLabel">Lanjutkan Game</h1>
                 </div>
                 <div class="modal-body d-flex flex-column align-items-center justify-content-center">
-                    <div class="input-group my-3 w-50">
-                        <label class="input-group-text" for="nameSesiSelect">Nama Sesi Game</label>
+                    <div class="input-group input-group-sm my-3 w-50">
+                        <label class="input-group-text" for="nameSesiSelect">Sesi</label>
                         <select class="form-select border-dark-subtle" name="namaSesi" id="nameSesiSelect" required>
                             <option selected value="" disabled>Pilih Sesi Game</option>
                             @foreach ($availableGameSessions as $sessionName)

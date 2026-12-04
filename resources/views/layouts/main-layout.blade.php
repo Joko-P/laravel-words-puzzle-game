@@ -79,7 +79,12 @@
 
         @media (min-width: 992px) and (max-height: 800px) {
             html {
-                font-size: 16px;
+                font-size: 12px;
+            }
+        }
+        @media (max-width: 600px) {
+            html {
+                font-size: 10px;
             }
         }
     </style>
@@ -122,7 +127,7 @@
                 <div class="modal-body py-3 d-flex flex-column align-items-center justify-content-center">
                     <div class="row m-0 p-0 px-5 g-2 w-100">
                         <div class="col-4 d-flex flex-row justify-content-between">
-                            <p class="m-0">Nama Sesi Game</p>
+                            <p class="m-0">Nama Sesi</p>
                             <p class="m-0">:</p>
                         </div>
                         <div class="col-8">
