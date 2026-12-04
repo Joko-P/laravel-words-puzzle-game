@@ -54,7 +54,7 @@ storage/app/private/rooms/.last-cleanup       ← stamp for the lazy cleanup
   - avatars are unique per room;
   - all checked inside `mutate()`.
 
-  The join form calls `room-preview/{code}` (throttled, like `join-room`) to show the room name and grey out taken avatars. The lobby's invite link is `/?join=CODE`, which opens that form with the code filled in.
+  The join form calls `room-preview/{code}` (throttled, like `join-room`) to show the room name and grey out taken avatars. The lobby's invite link is `/?join=CODE`, which opens that form with the code filled in. Its "QR Code" button (every player sees it) shows that same link as a QR code in a SweetAlert, built in the browser by `qrcode-generator` from jsDelivr, the same CDN as Bootstrap. A scanning phone still picks its own name and avatar in the join form. The popup warns when the link's host is localhost.
 - **Leaving** (`leave_room()`, "Keluar Room" in the lobby, room details and main menu):
   - in the lobby, the player is removed;
   - mid-game, they stay in `playersList` (their score and turn order are still used) but lose `tokenHash` and get `leftAt`. `nextTurnOrder()` skips them, and if it was their turn, the turn passes at once (a `left` entry goes in `turnLog`);

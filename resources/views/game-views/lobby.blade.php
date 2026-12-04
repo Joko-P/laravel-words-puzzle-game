@@ -8,6 +8,11 @@
     #lobbyRoomCode {
         letter-spacing: 0.25em;
     }
+    .invite-qr-box svg {
+        display: block;
+        width: 100%;
+        height: auto;
+    }
 </style>
 @endpush
 @section('content')
@@ -17,10 +22,11 @@
             <div class="h-100 border border-dark rounded-2 bg-white p-3 d-flex flex-column justify-content-center">
                 <p class="m-0 small text-muted text-center">Kode Room</p>
                 <p class="m-0 text-center fw-bold font-monospace fs-1 lh-1" id="lobbyRoomCode">{{ $currentRoom['code'] }}</p>
-                <p class="m-0 mt-2 small text-muted text-center">Pemain lain bisa memilih "Gabung Room" di main menu lalu memasukkan kode ini, atau membuka link berikut:</p>
+                <p class="m-0 mt-2 small text-muted text-center">Pemain lain bisa memilih "Gabung Room" di main menu lalu memasukkan kode ini, atau membuka link berikut (bisa juga lewat QR code):</p>
                 <div class="input-group input-group-sm mt-1">
                     <input type="text" class="form-control border-dark-subtle" id="inviteLinkInput" value="{{ $inviteUrl }}" readonly>
                     <button type="button" class="btn btn-outline-dark" id="copyInviteLinkButton"><i class="bi bi-clipboard pe-1"></i>Salin</button>
+                    <button type="button" class="btn btn-outline-dark" id="showInviteQrButton" title="Tampilkan QR code link undangan"><i class="bi bi-qr-code pe-1"></i>QR Code</button>
                 </div>
                 <div class="text-center mt-2">
                     <button type="button" class="btn btn-sm btn-outline-danger" onclick="confirmLeaveRoom()"><i class="bi bi-door-open pe-1"></i>Keluar Room</button>
@@ -104,6 +110,8 @@
     </div>
 @endsection
 @push('js')
+{{-- Pembuat QR code (qrcode-generator, MIT), dipakai untuk QR link undangan --}}
+<script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.min.js"></script>
 <script>
     $(document).ready(function() {
         const isHost = @json($isHost);
@@ -131,6 +139,47 @@
                 document.execCommand('copy');
                 done();
             }
+        });
+
+        // ===== QR code link undangan =====
+        // Pemain yang scan langsung masuk ke form "Gabung Room" dengan kode sudah terisi, tinggal isi nama dan avatar.
+        $("#showInviteQrButton").on('click', function() {
+            const link = document.getElementById('inviteLinkInput').value;
+            const content = $("<div>");
+
+            if (typeof qrcode === 'undefined') {
+                content.append($("<p>").addClass("m-0").text("QR code tidak bisa dibuat (library-nya gagal dimuat, mungkin tidak ada internet). Bagikan kode room atau link-nya saja."));
+            } else {
+                const qr = qrcode(0, 'M');
+                qr.addData(link);
+                qr.make();
+                // SVG buatan library sendiri (hanya kotak hitam-putih), bukan teks dari pemain
+                content.append($("<div>").addClass("invite-qr-box mx-auto").css({ 'max-width': '18rem' })
+                    .html(qr.createSvgTag({ cellSize: 4, margin: 4, scalable: true })));
+            }
+
+            content.append($("<p>").addClass("m-0 mt-2 fw-bold font-monospace fs-3").css('letter-spacing', '0.25em').text(@json($currentRoom['code'])));
+            content.append($("<p>").addClass("m-0 small text-muted text-break").text(link));
+
+            // Alamat localhost hanya bisa dibuka dari PC ini sendiri, jadi HP yang scan tidak akan bisa masuk
+            const host = new URL(link, window.location.href).hostname;
+            if (['localhost', '127.0.0.1', '[::1]', '::1'].includes(host)) {
+                content.append($("<div>").addClass("alert alert-warning small text-start mt-2 mb-0 py-2").append(
+                    "Link ini memakai alamat localhost, jadi HP tidak bisa membukanya. Jalankan server dengan ",
+                    $("<code>").addClass("text-nowrap").text("--host=0.0.0.0"),
+                    " lalu buka game lewat alamat IP LAN PC ini."
+                ));
+            }
+
+            Swal.fire({
+                title: 'Scan untuk Gabung',
+                html: content[0],
+                theme: 'bootstrap-5',
+                confirmButtonText: 'Tutup',
+                customClass: {
+                    confirmButton: 'btn btn-dark',
+                },
+            });
         });
 
         // ===== Daftar pemain (polling) =====
