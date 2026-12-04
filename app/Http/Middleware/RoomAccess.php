@@ -19,6 +19,7 @@ use Symfony\Component\HttpFoundation\Response;
 class RoomAccess
 {
     public const NOT_A_PLAYER = 'Kamu tidak terdaftar di room ini.';
+    public const KICKED = 'Kamu dikeluarkan dari room ini oleh host.';
 
     public function handle(Request $request, Closure $next): Response
     {
@@ -26,8 +27,13 @@ class RoomAccess
         $room = RoomStore::read($code);
         $cookie = RoomCookie::read($request);
 
+        // Cookie room ini hanya dilupakan saat halaman dibuka, bukan saat polling (AJAX). Polling yang ditolak
+        // memuat ulang halamannya, dan request itulah yang perlu cookie-nya untuk menampilkan pesan yang tepat
+        // (misal "dikeluarkan oleh host").
+        $forgetCookie = $cookie !== null && $cookie['code'] === $code && !$this->wantsJson($request);
+
         if ($room === null) {
-            if ($cookie !== null && $cookie['code'] === $code) {
+            if ($forgetCookie) {
                 RoomCookie::forget();
             }
             return $this->deny($request, RoomNotFoundException::MESSAGE, 404);
@@ -35,12 +41,22 @@ class RoomAccess
 
         $playerId = ($cookie !== null && $cookie['code'] === $code) ? RoomPlayers::findByToken($room, $cookie['token']) : null;
         if ($playerId === null) {
+            $message = self::NOT_A_PLAYER;
             if ($cookie !== null && $cookie['code'] === $code) {
                 // Misal sudah dikeluarkan host, atau room lama dari sebelum fase 2
-                RoomCookie::forget();
+                if ($forgetCookie) {
+                    RoomCookie::forget();
+                }
+                $kicked = $room['kickedTokenHashes'] ?? [];
+                if (is_array($kicked) && in_array(RoomStore::hashToken((string) $cookie['token']), $kicked, true)) {
+                    $message = self::KICKED;
+                }
             }
-            return $this->deny($request, self::NOT_A_PLAYER, 403);
+            return $this->deny($request, $message, 403);
         }
+
+        // Tanda pemain ini masih online (lihat RoomStore::touchPresence)
+        RoomStore::touchPresence($code, $playerId);
 
         $request->attributes->set('room', $room);
         $request->attributes->set('playerId', $playerId);
@@ -54,9 +70,14 @@ class RoomAccess
         return $next($request);
     }
 
+    private function wantsJson(Request $request): bool
+    {
+        return $request->expectsJson() || $request->ajax();
+    }
+
     private function deny(Request $request, string $message, int $status): Response
     {
-        if ($request->expectsJson() || $request->ajax()) {
+        if ($this->wantsJson($request)) {
             return response()->json(['error' => $message], $status);
         }
 

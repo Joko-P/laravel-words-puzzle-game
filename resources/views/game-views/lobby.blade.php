@@ -152,6 +152,9 @@
                 if (player.isYou) {
                     badges.append($("<span>").addClass("badge text-bg-success").text("Kamu"));
                 }
+                // Diperbarui applyOnline() di setiap polling
+                badges.append($("<span>").addClass("badge text-bg-secondary player-offline-badge").toggleClass("d-none", !!player.online)
+                    .append($("<i>").addClass("bi bi-wifi-off pe-1"), "Offline"));
 
                 const kickColumn = $("<div>").addClass("col-2 p-0 text-end");
                 if (isHost && !player.isYou) {
@@ -193,6 +196,13 @@
             }
         }
 
+        // Status online tidak mengubah version room, jadi diperbarui dari setiap balasan polling
+        function applyOnline(online) {
+            playerListArea.find("[data-player-id]").each(function() {
+                $(this).find(".player-offline-badge").toggleClass("d-none", online.includes($(this).attr("data-player-id")));
+            });
+        }
+
         function pollLobby() {
             if (pollRunning || stopped) {
                 return;
@@ -205,6 +215,9 @@
                 data: version === null ? {} : { since: version },
                 cache: false,
                 success: function(result) {
+                    if (result && result.online) {
+                        applyOnline(result.online);
+                    }
                     if (!result || result.unchanged) {
                         return;
                     }

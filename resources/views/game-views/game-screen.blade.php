@@ -86,6 +86,33 @@
         border-radius: 1rem;
         background-color: hsl(120, 70%, 42%);
     }
+
+    /* Cahaya tipis di tepi area putih: hijau = giliranmu, kuning = giliranmu berikutnya (bersiap).
+       Bayangan inset di elemen yang di-scroll tetap diam di tepinya, tidak ikut ter-scroll. */
+    .main-content-area{
+        transition: box-shadow 0.6s ease;
+    }
+
+    .main-content-area.turn-glow-now{
+        box-shadow: inset 0 0 3rem 0.5rem rgba(var(--bs-success-rgb), 0.4);
+    }
+
+    .main-content-area.turn-glow-next{
+        box-shadow: inset 0 0 3rem 0.5rem rgba(var(--bs-warning-rgb), 0.5);
+    }
+
+    /* Pemain offline di indikator giliran */
+    .player-offline-icon{
+        position: absolute;
+        right: -0.25rem;
+        bottom: -0.25rem;
+        font-size: 0.75rem;
+        line-height: 1;
+        padding: 0.15rem;
+        border-radius: 50%;
+        background-color: var(--bs-secondary);
+        color: var(--bs-white);
+    }
 </style>
 @endpush
 @section('content')
@@ -221,6 +248,11 @@
         var isMyTurn = false;
         var currentPlayerId = null;
         var currentPlayerName = '';
+        var nextPlayerId = null;     // pemain online berikutnya setelah yang sedang giliran
+        var breakActive = false;
+        var gameOver = false;
+        var onlineIds = [];
+        var lastPlayersTurn = [];
         var guessedLetters = [];
         var hintsState = { revealed: [], total: 0, penalty: 0, can_reveal: false };
 
@@ -310,6 +342,8 @@
                 success: function(result) {
                     if (result && !result.unchanged) {
                         applyState(result);
+                    } else if (result && result.online) {
+                        applyOnline(result.online);
                     }
                 },
                 error: function(err) {
@@ -353,7 +387,9 @@
             // Notifikasi aksi pemain lain (bukan saat halaman baru dibuka, dan tidak menimpa popup jeda)
             if (lastEventId !== null && !breakPopupOpen) {
                 const others = (result.events || []).filter(event =>
-                    event.playerId !== myId && ['letter', 'sentence', 'hint', 'left'].includes(event.type)
+                    ['letter', 'sentence', 'hint', 'left', 'kicked', 'skipped', 'host_changed'].includes(event.type)
+                    // Aksi sendiri tidak perlu diberitahu, kecuali host pindah ke kamu
+                    && (event.playerId !== myId || event.type === 'host_changed')
                 );
                 if (others.length > 0) {
                     showEventToast(others.at(-1)); // SweetAlert hanya bisa 1 sekaligus, jadi yang terbaru saja
@@ -365,6 +401,10 @@
             isMyTurn = result.is_my_turn;
             currentPlayerId = result.game_over ? null : result.current_player_id;
             currentPlayerName = result.current_player_name || '';
+            nextPlayerId = result.next_player_id;
+            breakActive = !!result.break;
+            gameOver = result.game_over;
+            onlineIds = result.online || [];
 
             const gameSessionData = result.game_session_data;
             const roundData = gameSessionData.roundsData;
@@ -401,6 +441,34 @@
             if (isMyTurn && !wasMyTurn && finePointer) {
                 guessTheSentenceInput.focus();
             }
+        }
+
+        // Status online berubah tanpa mengubah version room, jadi diperbarui juga dari balasan "unchanged"
+        function applyOnline(online) {
+            const changed = online.length !== onlineIds.length || online.some(id => !onlineIds.includes(id));
+            onlineIds = online;
+            if (changed) {
+                displayPlayersTurn(lastPlayersTurn);
+            }
+        }
+
+        /*
+         * Cahaya di tepi area putih (lihat CSS .turn-glow-*):
+         * - hijau: sedang giliranmu;
+         * - kuning: giliranmu sebentar lagi, yaitu kamu pemain berikutnya, atau giliranmu dimulai setelah jeda ini.
+         */
+        function updateTurnGlow() {
+            let glow = null;
+            if (!gameOver) {
+                if (isMyTurn) {
+                    glow = 'now';
+                } else if (currentPlayerId === myId || (!breakActive && nextPlayerId === myId)) {
+                    glow = 'next';
+                }
+            }
+            $(".main-content-area")
+                .toggleClass('turn-glow-now', glow === 'now')
+                .toggleClass('turn-glow-next', glow === 'next');
         }
 
         // ===== Popup jeda dan notifikasi =====
@@ -463,6 +531,16 @@
                 return { icon: 'success', title: 'Kalimat Berhasil Ditebak!', body: body };
             }
 
+            if (br.type === 'game_ended') {
+                body.append(line().append('Host ', $("<b>").text(who(br.playerId, br.playerName)), ' mengakhiri game.'));
+                if (br.answer) {
+                    body.append(line('mt-2').text(`Jawaban ronde ${br.roundNumber}:`));
+                    body.append(line('fw-bold fs-4').text(`"${br.answer}"`));
+                }
+                body.append(line('mt-2 fw-bold').text('Menuju hasil akhir...'));
+                return { icon: 'info', title: 'Game Diakhiri', body: body };
+            }
+
             if (br.type === 'timeout') {
                 const title = br.playerId === myId
                     ? `Waktumu habis! ${br.points} poin!`
@@ -495,6 +573,17 @@
             } else if (event.type === 'left') {
                 title = `${event.playerName} keluar dari game`;
                 text = 'Gilirannya akan dilewati.';
+            } else if (event.type === 'kicked') {
+                icon = 'warning';
+                title = `${event.playerName} dikeluarkan oleh host`;
+                text = 'Gilirannya akan dilewati.';
+            } else if (event.type === 'skipped') {
+                icon = 'warning';
+                title = `${event.playerName} sedang offline, gilirannya dilewati`;
+                text = event.nextPlayerId === myId ? 'Sekarang giliranmu!' : `Sekarang giliran ${event.nextPlayerName || '-'}.`;
+            } else if (event.type === 'host_changed') {
+                title = event.playerId === myId ? 'Kamu sekarang host room ini' : `${event.playerName} sekarang host room ini`;
+                text = event.oldHostName ? `${event.oldHostName} sedang offline.` : '';
             }
 
             Swal.fire({
@@ -538,14 +627,20 @@
             guessTheSentenceButton.prop('disabled', !canAct);
             showHintButton.prop('disabled', !(canAct && hintsState.can_reveal));
 
+            // Warna banner sama dengan cahaya di tepi layar (hijau = giliranmu, kuning = bersiap)
+            turnBanner.removeClass('text-success text-warning-emphasis text-muted');
             if (isMyTurn) {
-                turnBanner.removeClass('text-muted').addClass('text-success').text('Giliranmu!');
+                turnBanner.addClass('text-success').text('Giliranmu!');
             } else if (currentPlayerId !== null && currentPlayerId === myId) {
                 // Giliran berikutnya milik browser ini, tapi masih jeda
-                turnBanner.removeClass('text-muted').addClass('text-success').text('Giliranmu sebentar lagi, bersiap!');
+                turnBanner.addClass('text-warning-emphasis').text('Giliranmu sebentar lagi, bersiap!');
+            } else if (currentPlayerName && !breakActive && nextPlayerId === myId) {
+                turnBanner.addClass('text-warning-emphasis').text(`Giliran ${currentPlayerName}, kamu berikutnya. Bersiap!`);
             } else {
-                turnBanner.removeClass('text-success').addClass('text-muted').text(currentPlayerName ? `Giliran ${currentPlayerName}` : ' ');
+                turnBanner.addClass('text-muted').text(currentPlayerName ? `Giliran ${currentPlayerName}` : ' ');
             }
+
+            updateTurnGlow();
         }
 
         function wrapSentence(sentence) {
@@ -615,6 +710,7 @@
         }
 
         function displayPlayersTurn(playersTurn) {
+            lastPlayersTurn = playersTurn;
             const playersTurnArea = $("div#player-turns-indicator-area");
             // Tutup tooltip lama dulu, supaya tidak tertinggal saat elemennya diganti
             playersTurnArea.find('[data-bs-toggle="tooltip"]').each(function() {
@@ -625,9 +721,11 @@
 
             playersTurn.forEach(element => {
                 const left = !!element.leftAt;
+                const offline = !left && !onlineIds.includes(element.id);
+                const status = left ? (element.kicked ? ' (dikeluarkan)' : ' (keluar)') : (offline ? ' (offline)' : '');
                 playersTurnArea.append($("<div>")
                     .addClass('p-0 px-2 d-flex flex-column align-items-center justify-content-center')
-                    .toggleClass('opacity-50', left)
+                    .toggleClass('opacity-50', left || offline)
                     .css('height', '6rem')
                     .css('width', '4.5rem')
                     .css('max-height', '6rem')
@@ -640,14 +738,15 @@
                         .text(element.name)
                     )
                     .append($("<div>")
-                        .addClass(`image-profile-element-container w-100${element.currentlyPlay ? ' border border-3 border-info bg-info-subtle' : ''}`)
+                        .addClass(`image-profile-element-container w-100 position-relative${element.currentlyPlay ? ' border border-3 border-info bg-info-subtle' : ''}`)
                         .attr('data-bs-toggle','tooltip')
-                        .attr('data-bs-title', element.name + (element.id === myId ? ' (kamu)' : '') + (left ? ' (keluar)' : ''))
+                        .attr('data-bs-title', element.name + (element.id === myId ? ' (kamu)' : '') + (element.isHost ? ' (host)' : '') + status)
                         .append($("<img>")
                             .addClass("profile-pic-container")
                             .attr('id',`profilePic_${element.id}`)
                             .attr('src',element.profilePicPath)
                         )
+                        .append(offline ? $("<i>").addClass('bi bi-wifi-off player-offline-icon') : null)
                     )
                     .append($("<p>")
                         .addClass('fw-bold text-center m-0')

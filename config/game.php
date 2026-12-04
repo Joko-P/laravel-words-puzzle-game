@@ -74,4 +74,23 @@ return [
 
     'poll_interval_ms' => (int) env('GAME_POLL_INTERVAL_MS', 1000),
 
+    /*
+    |--------------------------------------------------------------------------
+    | Pemain Offline
+    |--------------------------------------------------------------------------
+    |
+    | Setiap kali layar pemain memuat data (polling), server mencatat waktunya.
+    | Pemain yang tidak terdengar kabarnya selama N detik dianggap offline
+    | (misal tab ditutup, HP terkunci, atau koneksi putus):
+    | - kalau sedang gilirannya, gilirannya dilewati (tanpa pengurangan skor);
+    | - kalau dia host, host pindah ke pemain lain yang masih online.
+    | Begitu layarnya memuat data lagi, dia kembali online.
+    | Minimal 10, dan selalu lebih lama dari polling tab yang tidak terlihat
+    | (5x GAME_POLL_INTERVAL_MS), supaya pemain yang pindah tab tidak dianggap offline.
+    | Bisa diubah lewat GAME_PLAYER_OFFLINE_AFTER_SECONDS di .env.
+    |
+    */
+
+    'player_offline_after_seconds' => (int) env('GAME_PLAYER_OFFLINE_AFTER_SECONDS', 30),
+
 ];

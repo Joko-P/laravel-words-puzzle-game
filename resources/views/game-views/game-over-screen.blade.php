@@ -154,6 +154,12 @@
                                             @case('left')
                                                 <i class="bi bi-door-open text-secondary"></i> Keluar dari game
                                                 @break
+                                            @case('kicked')
+                                                <i class="bi bi-person-x text-danger"></i> Dikeluarkan oleh host
+                                                @break
+                                            @case('skipped')
+                                                <i class="bi bi-wifi-off text-secondary"></i> Offline, giliran dilewati
+                                                @break
                                             @default
                                                 {{ $event['type'] }}
                                         @endswitch

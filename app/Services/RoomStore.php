@@ -12,6 +12,7 @@ use RuntimeException;
  *
  *   storage/app/private/rooms/<KODE>/state.json  ← seluruh data room
  *   storage/app/private/rooms/<KODE>/.lock       ← hanya untuk flock()
+ *   storage/app/private/rooms/<KODE>/presence/<id pemain>  ← waktu terakhir pemain itu online (mtime-nya saja)
  *   storage/app/private/rooms/.last-cleanup      ← kapan terakhir room lama dibersihkan
  *
  * Aturan: jangan pernah membaca / menulis state.json langsung. Baca lewat read(), ubah lewat mutate().
@@ -213,6 +214,58 @@ class RoomStore
                 Log::info("Room {$code} dihapus karena tidak dipakai lebih dari " . config('game.room_idle_hours') . ' jam.');
             }
         }
+    }
+
+    /**
+     * Catat bahwa pemain ini masih online: rooms/<KODE>/presence/<id pemain> di-touch tiap kali browser-nya
+     * memuat sesuatu dari room (lihat RoomAccess). Terpisah dari state.json dan tanpa lock, supaya polling
+     * yang tidak mengubah apa-apa tetap tidak menulis ulang room.
+     */
+    public static function touchPresence($code, string $playerId): void
+    {
+        if (!self::isValidCode($code) || !self::isValidPlayerId($playerId)) {
+            return;
+        }
+
+        $roomDir = self::roomDir($code);
+        if (!is_file($roomDir . DIRECTORY_SEPARATOR . 'state.json')) {
+            return; // room baru saja dihapus, jangan buat foldernya lagi
+        }
+
+        $dir = $roomDir . DIRECTORY_SEPARATOR . 'presence';
+        if (!is_dir($dir)) {
+            @mkdir($dir, 0775);
+        }
+        @touch($dir . DIRECTORY_SEPARATOR . $playerId);
+    }
+
+    /**
+     * Kapan terakhir tiap pemain terlihat online: [id pemain => detik epoch]. Pemain yang belum pernah tercatat
+     * tidak ada di daftar (dianggap offline).
+     */
+    public static function lastSeen($code): array
+    {
+        if (!self::isValidCode($code)) {
+            return [];
+        }
+
+        clearstatcache();
+        $seen = [];
+        foreach (glob(self::roomDir($code) . DIRECTORY_SEPARATOR . 'presence' . DIRECTORY_SEPARATOR . '*') ?: [] as $file) {
+            $id = basename($file);
+            $time = @filemtime($file);
+            if ($time !== false && self::isValidPlayerId($id)) {
+                $seen[$id] = $time;
+            }
+        }
+
+        return $seen;
+    }
+
+    // Id pemain = UUID (lihat RoomPlayers::make), dicek dulu karena dipakai sebagai nama file
+    private static function isValidPlayerId(string $id): bool
+    {
+        return preg_match('/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/', $id) === 1;
     }
 
     private static function generateCode(): string

@@ -119,7 +119,7 @@
         </div>
     </div>
     <div class="modal fade" id="sessionDetailsModal" tabindex="-1" aria-labelledby="sessionDetailsModalLabel" aria-hidden="true">
-        <div class="modal-dialog modal-dialog-centered model-dialog-scrollable modal-xl">
+        <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable modal-xl">
             <div class="modal-content">
                 <div class="modal-header justify-content-center">
                     <h1 class="modal-title fs-3" id="sessionDetailsModalLabel">Detail Room</h1>
@@ -174,16 +174,15 @@
                 <div class="modal-footer justify-content-center">
                     <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Tutup</button>
                     <button type="button" class="btn btn-outline-danger" onclick="confirmLeaveRoom()">Keluar Room</button>
-                    @if (isset($currentRoom) && $currentRoom['isHost'])
-                        {{-- Hanya host. Server juga mengecek ini. --}}
-                        <button type="button" class="btn btn-danger" id="sessionDeleteButton">Hapus Room</button>
-                    @endif
+                    {{-- Hanya host (diatur JS dari youAreHost, karena host bisa berganti selama game). Server juga mengecek ini. --}}
+                    <button type="button" class="btn btn-warning d-none" id="endGameButton">Akhiri Game</button>
+                    <button type="button" class="btn btn-danger d-none" id="sessionDeleteButton">Hapus Room</button>
                 </div>
             </div>
         </div>
     </div>
     <div class="modal fade" id="creditsModal" tabindex="-1" aria-labelledby="creditsModal" aria-hidden="true">
-        <div class="modal-dialog modal-dialog-centered model-dialog-scrollable">
+        <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable">
             <div class="modal-content">
                 <div class="modal-header justify-content-center">
                     <h1 class="modal-title fs-3" id="creditsModal">Komponen yang Digunakan</h1>
@@ -209,7 +208,7 @@
         </div>
     </div>
     <div class="modal fade" id="gameRulesModal" tabindex="-1" aria-labelledby="gameRulesModalLabel" aria-hidden="true">
-        <div class="modal-dialog modal-dialog-centered model-dialog-scrollable modal-lg">
+        <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable modal-lg">
             <div class="modal-content">
                 <div class="modal-header justify-content-center">
                     <h1 class="modal-title fs-3" id="gameRulesModalLabel">Peraturan Game</h1>
@@ -244,7 +243,14 @@
                             <li>
                                 <b>Hanya pemain yang sedang giliran</b> yang bisa menebak atau membuka hint, dari layarnya sendiri.<br>
                                 Selama jeda (awal game, setelah ronde selesai, setelah waktu habis), semua pemain melihat pemberitahuan yang sama dan belum ada yang bisa beraksi.<br>
-                                Pemain yang keluar di tengah game <b>dilewati gilirannya</b>.
+                                Tepi layar <b class="text-success">bercahaya hijau</b> saat giliranmu, dan <b class="text-warning-emphasis">kuning</b> saat giliranmu berikutnya (bersiap!).
+                            </li>
+                            <li>
+                                Pemain yang keluar atau dikeluarkan host di tengah game <b>dilewati gilirannya</b>.<br>
+                                Pemain yang <b>offline</b> (layarnya tidak terhubung lebih dari {{ \App\Services\RoomPlayers::offlineAfterSeconds() }} detik, misal tab ditutup atau HP terkunci)
+                                juga dilewati gilirannya, <b>tanpa pengurangan poin</b>, sampai dia online lagi.<br>
+                                Kalau host offline, host pindah ke pemain lain yang masih online.
+                                Host bisa mengeluarkan pemain dan mengakhiri game lebih awal dari "Detail Room" (klik nama room di atas).
                             </li>
                             <li>
                                 <b>Jika "Acak Urutan Tiap Ronde" dicentang</b> (di "Pengaturan Lainnya" saat lobby), urutan giliran diacak ulang setiap ronde baru.<br>
@@ -365,55 +371,79 @@
                 });
             };
 
-            sessionDetailButton.click(function() {
-                @if (!isset($currentRoom))
-                    showNoRoomInfo();
-                    return;
-                @endif
+            const endGameButton = $("#endGameButton");
+            const roomPostData = { "_token": "{{ csrf_token() }}" };
+
+            // Isi modal Detail Room dari server, lalu tampilkan. Dipanggil lagi setelah host mengeluarkan pemain.
+            function loadRoomDetails() {
                 $.ajax({
                     type: "GET",
                     url: "{{ isset($currentRoom) ? route('game.details', ['roomCode' => $currentRoom['code']]) : '' }}",
+                    cache: false,
                     success: function(result) {
-                        if (result) {
-                            sessionDetailsModal.find("#playersListDetailArea").html('');
-                            sessionDetailsModal.find("#namaSesiInput").text(result.roomName);
-                            sessionDetailsModal.find("#roomCodeInput").text(result.code);
-                            sessionDetailsModal.find("#createdAtInput").text(result.sessionCreatedAt);
-                            sessionDetailsModal.find("#startInput").text(result.startTime);
-                            sessionDetailsModal.find("#finishInput").text(result.endTime);
+                        if (!result) {
+                            return;
+                        }
+                        const playersArea = sessionDetailsModal.find("#playersListDetailArea");
+                        playersArea.html('');
+                        sessionDetailsModal.find("#namaSesiInput").text(result.roomName);
+                        sessionDetailsModal.find("#roomCodeInput").text(result.code);
+                        sessionDetailsModal.find("#createdAtInput").text(result.sessionCreatedAt);
+                        sessionDetailsModal.find("#startInput").text(result.startTime);
+                        sessionDetailsModal.find("#finishInput").text(result.endTime);
 
-                            const playersId = Object.keys(result.playersList);
-                            playersId.forEach(playerId => {
-                                const playerData = result.playersList[playerId];
-                                sessionDetailsModal.find("#playersListDetailArea").append($("<div>")
-                                    .addClass("col")
-                                    .attr('id', playerId)
+                        const gameRunning = !!result.startTime && !result.endTime;
+                        // Host saat ini (bisa berganti selama game), bukan host saat halaman dibuka
+                        endGameButton.toggleClass('d-none', !(result.youAreHost && gameRunning));
+                        sessionDeleteButton.toggleClass('d-none', !result.youAreHost);
+
+                        Object.keys(result.playersList).forEach(playerId => {
+                            const playerData = result.playersList[playerId];
+                            const status = playerData.leftAt
+                                ? $("<span>").addClass("badge text-bg-secondary").text(playerData.kicked ? 'Dikeluarkan' : 'Keluar')
+                                : $("<span>").addClass(`badge ${playerData.online ? 'text-bg-success' : 'text-bg-secondary'}`)
+                                    .append($("<i>").addClass(`bi ${playerData.online ? 'bi-wifi' : 'bi-wifi-off'} pe-1`), playerData.online ? 'Online' : 'Offline');
+
+                            const kickColumn = $("<div>").addClass("col-1 p-1 text-end");
+                            if (result.youAreHost && !playerData.isYou && !playerData.leftAt && !result.endTime) {
+                                kickColumn.append($("<button>")
+                                    .attr({ type: 'button', title: 'Keluarkan pemain ini' })
+                                    .addClass("btn btn-sm btn-outline-danger room-details-kick")
+                                    .data('player-id', playerId)
+                                    .data('player-name', playerData.name)
+                                    .append($("<i>").addClass("bi bi-person-x"))
+                                );
+                            }
+
+                            playersArea.append($("<div>")
+                                .addClass("col")
+                                .attr('id', playerId)
+                                .append($("<div>")
+                                    .addClass("row m-0 p-0 g-0 d-flex flex-row align-items-center")
+                                    .toggleClass('opacity-50', !!playerData.leftAt)
                                     .append($("<div>")
-                                        .addClass("row m-0 p-0 g-0 d-flex flex-row align-items-center")
-                                        .append($("<div>")
-                                            .addClass("col-3 p-2")
-                                            .append(`
-                                                <div class="image-profile-element-container">
-                                                    <img class="profile-pic-container" id="profilePic_${playerId}" src="${playerData.profilePicPath}">
-                                                </div>
-                                            `)
-                                        )
-                                        .append($("<div>")
-                                            .addClass("col-8 p-1 d-flex flex-column align-items-start justify-content-center")
-                                            .append(
-                                                $("<p>").addClass("m-0 fw-bold").css("font-size", "1.25rem").text(
-                                                    playerData.name + (playerData.isHost ? ' (Host)' : '') + (playerData.leftAt ? ' (keluar)' : '')
-                                                ),
-                                                $("<p>").addClass("m-0").css("font-size", "0.875rem").append("Urutan : ", $("<span>").addClass("fw-bold").text(playerData.order === null ? '-' : playerData.order + 1)),
-                                                $("<p>").addClass("m-0").css("font-size", "0.875rem").append("Skor : ", $("<span>").addClass("fw-bold").text(playerData.score))
-                                            )
+                                        .addClass("col-3 p-2")
+                                        .append($("<div>").addClass("image-profile-element-container")
+                                            .append($("<img>").addClass("profile-pic-container").attr({ id: `profilePic_${playerId}`, src: playerData.profilePicPath }))
                                         )
                                     )
-                                );
-                            });
+                                    .append($("<div>")
+                                        .addClass("col-8 p-1 d-flex flex-column align-items-start justify-content-center")
+                                        .append(
+                                            $("<p>").addClass("m-0 fw-bold").css("font-size", "1.25rem").text(
+                                                playerData.name + (playerData.isHost ? ' (Host)' : '') + (playerData.isYou ? ' (Kamu)' : '')
+                                            ),
+                                            $("<div>").append(status),
+                                            $("<p>").addClass("m-0").css("font-size", "0.875rem").append("Urutan : ", $("<span>").addClass("fw-bold").text(playerData.order === null ? '-' : playerData.order + 1)),
+                                            $("<p>").addClass("m-0").css("font-size", "0.875rem").append("Skor : ", $("<span>").addClass("fw-bold").text(playerData.score))
+                                        )
+                                    )
+                                    .append(kickColumn)
+                                )
+                            );
+                        });
 
-                            sessionDetailsModal.modal('show');
-                        }
+                        sessionDetailsModal.modal('show');
                     },
                     error: function(err) {
                         console.log(err);
@@ -421,6 +451,86 @@
                             showNoRoomInfo();
                         }
                     }
+                });
+            }
+
+            function showRequestError(err) {
+                Swal.fire({
+                    icon: 'error',
+                    title: 'Terjadi Kesalahan',
+                    text: err.responseJSON?.error ?? `HTTP ${err.status}`,
+                    theme: 'bootstrap-5',
+                    customClass: {
+                        confirmButton: 'btn btn-primary',
+                    },
+                });
+            }
+
+            sessionDetailButton.click(function() {
+                @if (!isset($currentRoom))
+                    showNoRoomInfo();
+                    return;
+                @endif
+                loadRoomDetails();
+            });
+
+            // Host mengeluarkan pemain (di lobby maupun di tengah game). Server mengecek host-nya lagi.
+            sessionDetailsModal.on('click', 'button.room-details-kick', function() {
+                const playerId = $(this).data('player-id');
+                const playerName = $(this).data('player-name');
+                Swal.fire({
+                    title: 'Keluarkan pemain?',
+                    text: `${playerName} akan dikeluarkan dari room ini dan tidak bisa kembali ke game ini.`,
+                    icon: 'warning',
+                    theme: 'bootstrap-5',
+                    showCancelButton: true,
+                    confirmButtonText: 'Ya, keluarkan',
+                    cancelButtonText: 'Batal',
+                    customClass: {
+                        confirmButton: 'btn btn-danger',
+                        cancelButton: 'btn btn-secondary',
+                    },
+                }).then((answer) => {
+                    if (!answer.isConfirmed) {
+                        return;
+                    }
+                    $.ajax({
+                        type: "POST",
+                        url: "{{ isset($currentRoom) ? route('game.kick-player', ['roomCode' => $currentRoom['code']]) : '' }}",
+                        data: Object.assign({ player_id: playerId }, roomPostData),
+                        success: loadRoomDetails,
+                        error: showRequestError,
+                    });
+                });
+            });
+
+            // Host mengakhiri game sekarang: semua layar melihat pemberitahuan lalu pindah ke hasil akhir
+            endGameButton.click(function() {
+                Swal.fire({
+                    title: 'Akhiri game sekarang?',
+                    text: 'Semua pemain langsung menuju hasil akhir dengan skor saat ini. Ronde yang sedang berjalan tidak dihitung.',
+                    icon: 'warning',
+                    theme: 'bootstrap-5',
+                    showCancelButton: true,
+                    confirmButtonText: 'Ya, akhiri',
+                    cancelButtonText: 'Batal',
+                    customClass: {
+                        confirmButton: 'btn btn-warning',
+                        cancelButton: 'btn btn-secondary',
+                    },
+                }).then((answer) => {
+                    if (!answer.isConfirmed) {
+                        return;
+                    }
+                    $.ajax({
+                        type: "POST",
+                        url: "{{ isset($currentRoom) ? route('game.end-game', ['roomCode' => $currentRoom['code']]) : '' }}",
+                        data: roomPostData,
+                        success: function() {
+                            sessionDetailsModal.modal('hide'); // game screen menampilkan jedanya dari polling berikutnya
+                        },
+                        error: showRequestError,
+                    });
                 });
             });
 

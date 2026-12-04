@@ -2,11 +2,11 @@
 
 A Laravel 13 (PHP 8.3+) party game in Indonesian, a bit like hangman. Players take turns guessing a letter or the whole phrase, and can buy hints.
 
-**It is being turned into real multiplayer (polling, no database), in phases.**
-- Phase 1 (done): game state lives in JSON room files instead of the session.
-- Phase 2 (done): each player joins from their own browser with a room code, name and avatar. The host picks the packs and presses Start, and the lobby updates by polling.
-- Phase 3 (done): the game screen polls, only the current player can act, the browser only gets a masked word, and the breaks between turns and rounds are timed by the server.
-- Phase 4 (next): presence (who is online), host handover when the host goes offline, kicking mid-game, skipping offline players, and mobile polish.
+**It was turned into real multiplayer (polling, no database) in four phases, all done.**
+- Phase 1: game state lives in JSON room files instead of the session.
+- Phase 2: each player joins from their own browser with a room code, name and avatar. The host picks the packs and presses Start, and the lobby updates by polling.
+- Phase 3: the game screen polls, only the current player can act, the browser only gets a masked word, and the breaks between turns and rounds are timed by the server.
+- Phase 4: presence (who is online), host handover when the host goes offline, skipping offline players, kicking mid-game, ending the game early, and the green/yellow turn glow.
 
 The plan and decisions are in Claude's memory (`deferred-features`): no database ever (it must run on any PC with only PHP + Composer), no cron, polling with a configurable interval, server-timed breaks between rounds, the room code in the URL.
 
@@ -37,6 +37,7 @@ No database. Each game is a **room** with a 6-character code (`RoomStore::CODE_P
 ```
 storage/app/private/rooms/<CODE>/state.json   ← the whole room (pretty-printed JSON)
 storage/app/private/rooms/<CODE>/.lock        ← only for flock()
+storage/app/private/rooms/<CODE>/presence/<player id>  ← empty; its mtime = when that player was last seen
 storage/app/private/rooms/.last-cleanup       ← stamp for the lazy cleanup
 ```
 
@@ -59,8 +60,21 @@ storage/app/private/rooms/.last-cleanup       ← stamp for the lazy cleanup
   - mid-game, they stay in `playersList` (their score and turn order are still used) but lose `tokenHash` and get `leftAt`. `nextTurnOrder()` skips them, and if it was their turn, the turn passes at once (a `left` entry goes in `turnLog`);
   - after game over, the room isn't touched.
 
-  If the host leaves, `hostPlayerId` passes to the earliest-joined player still in the room. If nobody is left, the room is deleted (after `mutate()` returns, because `delete()` takes the same lock).
-- **Host-only, checked on the server:** start, kick (lobby only, not yourself) and delete room. The lobby only shows the pack settings, Start and the kick buttons to the host.
+  If the host leaves, `hostPlayerId` passes to the earliest-joined player still in the room, online players first. If nobody is left, the room is deleted (after `mutate()` returns, because `delete()` takes the same lock).
+- **Presence (who is online):**
+  - `RoomAccess` calls `RoomStore::touchPresence()` on every room request (page loads and polls), which touches `presence/<player id>`. That's a separate file with no lock, so an "unchanged" poll still writes nothing to `state.json`.
+  - `RoomStore::lastSeen()` reads the mtimes. `RoomPlayers::onlineIds()` = players without `leftAt` seen within `RoomPlayers::offlineAfterSeconds()`: `game.player_offline_after_seconds` (30), but at least 10 s and always longer than a hidden tab's poll (5× the interval + 5 s).
+  - Online status doesn't change `version`, so every poll answer (also `unchanged`) carries `online` (player ids).
+  - **Host handover:** when the host is offline (or gone) and someone else is online, `handOverHostIfOffline()` moves `hostPlayerId` to the earliest-joined online player and adds a `host_changed` event. It runs from the lobby poll and the game screen poll. The old host stays a normal player when they come back.
+  - **Skipping offline players:** when the current player is offline outside a break, `skipOfflinePlayers()` passes the turn (no penalty), logs `skipped` in `turnLog` and adds a `skipped` event, repeating until an online player has the turn. They get their turns again once they're back online.
+- **Host-only, checked on the server:**
+  - start;
+  - kick (`kick_player()`, not yourself, not after game over): in the lobby the player is removed; mid-game it's like leaving (`removeFromGame($room, $id, 'kicked')`: `leftAt`, `kicked: true`, a `kicked` turnLog entry and event);
+  - end the game early (`end_game()`): sets `endTime` and starts a 3 s `game_ended` break (with the unfinished round's answer), then every screen goes to game over;
+  - delete room.
+
+  The lobby only shows the pack settings, Start and its kick buttons to the host. The "Detail Room" modal (in the layout, any room page) shows each player's online status and, for the current host (`youAreHost` from `room_details()`, not the page's `$currentRoom`, because the host can change), kick buttons and "Akhiri Game" / "Hapus Room".
+- **Kicked players** get "Kamu dikeluarkan dari room ini oleh host." (`RoomAccess::KICKED`): kicking stores the player's `tokenHash` in `kickedTokenHashes`. `RoomAccess` only forgets the `tk_room` cookie on page loads, not on AJAX: a rejected poll reloads the page, and that request still needs the cookie to show the right message.
 - **Never send `tokenHash` to a browser.** Every player list leaving the server goes through `RoomPlayers::listForBrowser()` / `forBrowser()`. That removes `tokenHash`, adds `isHost`, and builds `profilePicPath` with `asset()` for the current request. The path isn't stored, because the host's `127.0.0.1` URL wouldn't load on a phone that opened the LAN IP.
 - **The session holds no game data anymore**, only CSRF and flash messages. The main menu drops the old `gameSessions` / `current_game` / `emojiDeck` keys.
 - Rooms from phase 1 (`schema` 1, `ownerTokenHash`) can't be opened anymore; their cookie is forgotten and the lazy cleanup deletes them.
@@ -72,17 +86,18 @@ Room keys (the same as the old session game, so the game logic didn't change):
 - Room:
   - `schema` (2), `code`, `roomName` (display only, any characters, max 40, always escaped), `version`, `updatedAt`, `hostPlayerId`
   - `sessionCreatedAt`, `startTime`, `endTime`
-  - `playersList`: `[id => {id, name, profilePicID, score, order, tokenHash, joinedAt, leftAt?}]`, in join order (`RoomPlayers` builds entries). `order` is `null` until Start.
+  - `playersList`: `[id => {id, name, profilePicID, score, order, tokenHash, joinedAt, leftAt?, kicked?}]`, in join order (`RoomPlayers` builds entries). `order` is `null` until Start.
+  - `kickedTokenHashes`: token hashes of kicked players, only for `RoomAccess`'s message. Never sent to a browser (`screenState()` strips it).
   - `loadedWordsList`: shuffled word entries for the game, `{id, packId, word, hints}`. `desc` and `image` are deliberately left out to keep the room file small; the game over summary looks them up in the pack files.
   - `roundsAmount`, `currentRound`
   - `turnTimeLimit`: seconds per turn set in the lobby (0 = no limit)
   - `shuffleEachRound`: the lobby's "Acak Urutan Tiap Ronde" checkbox (missing in older games = off)
   - `roundsData`: `[roundNumber => round]`
-  - `eventSeq`, `events`: the last 30 events (`addEvent()`), `{id, type, at, …}`, where `type` is `letter|sentence|hint|left|game_start|round_end|timeout`. A screen sends `?event=<last id>` and gets only the newer ones, so each notice shows once per screen.
+  - `eventSeq`, `events`: the last 30 events (`addEvent()`), `{id, type, at, …}`, where `type` is `letter|sentence|hint|left|kicked|skipped|host_changed|game_start|round_end|timeout|game_ended`. A screen sends `?event=<last id>` and gets only the newer ones, so each notice shows once per screen.
   - `break`: the latest server-timed break, `{eventId, type, until, durationMs, …}` (see the code map)
 - Each round:
   - `roundNumber`, `packId`, `wordId`, `currentWord` (a plain string). Word ids are only unique *within* a pack, so `packId` is needed to find the entry again.
-  - `turnLog`: `[{turn, playerId, type: letter|sentence|hint|timeout|left, value, correct, points}]`, one entry per action, added through `appendTurnLog()`. It's used for the game over summary. Rounds from before this field existed don't have it.
+  - `turnLog`: `[{turn, playerId, type: letter|sentence|hint|timeout|left|kicked|skipped, value, correct, points}]`, one entry per action, added through `appendTurnLog()`. It's used for the game over summary. Rounds from before this field existed don't have it.
   - `hints`, `hintsRevealed`, `hintLog`: `[{turn, playerId, penalty}]`
   - `availableLetters`, `guessedLetters`
   - `currentPlayerTurn` (a player's `order`), `turnCount` (the current turn number within the round, starting at 1)
@@ -96,19 +111,20 @@ JSON turns numeric array keys into object keys and back: `roundsData` keys come 
 - `routes/web.php`:
   - menu routes: `/`, `start-new-game`, `join-room`, `room-preview/{code}`, and `continue` (back to the cookie's room). `join-room` and `room-preview` are throttled to 30 per minute;
   - the `game/{roomCode}/…` group (route names `game.*`, `roomCode` constrained to `RoomStore::CODE_PATTERN`) behind the `roomAccess` middleware.
-  - `app/Http/Middleware/RoomAccess.php`: the room must exist and the `tk_room` cookie's token must match one of its players. Otherwise it redirects to the main menu with a message (403/404 JSON for AJAX) and forgets a cookie that points at this room. On success it puts `room` and `playerId` on `$request->attributes` and shares `$currentRoom` (`code`, `name`, `playerId`, `isHost`) with every view. Views build room URLs as `route('game.…', ['roomCode' => $currentRoom['code']])`.
+  - `app/Http/Middleware/RoomAccess.php`: the room must exist and the `tk_room` cookie's token must match one of its players. Otherwise it redirects to the main menu with a message (403/404 JSON for AJAX) and, on page loads only, forgets a cookie that points at this room. On success it touches the player's presence file and puts `room` and `playerId` on `$request->attributes` and shares `$currentRoom` (`code`, `name`, `playerId`, `isHost`) with every view. Views build room URLs as `route('game.…', ['roomCode' => $currentRoom['code']])`.
   - `app/Http/Middleware/CleanupAbandonedRooms.php`: see the lazy cleanup above. Both are registered in `bootstrap/app.php`.
 - `app/Http/Controllers/MainController.php`: main menu (with the remembered room, if it still exists and this browser is still a player there), create room, join room, room preview, continue.
 - `app/Services/RoomPlayers.php`:
   - the create/join validation rules shared by both forms;
   - `make()` builds a player entry; `findByToken()`;
   - `nameTaken()`, `avatarTaken()`, `takenAvatars()`;
-  - `nextHost()`;
+  - `nextHost($room, $exceptId, $onlineIds)` (online players first);
+  - `offlineAfterSeconds()`, `onlineIds()` (see Presence above);
   - `listForBrowser()` / `forBrowser()`.
-- `app/Http/Controllers/GameController.php`: lobby, lobby state, kick, start, rounds, guesses, hints, game over, room details (`room_details()`, only display fields), delete (`delete_room()`, host only) and leave (`leave_room()`).
+- `app/Http/Controllers/GameController.php`: lobby, lobby state, kick, start, rounds, guesses, hints, end game (`end_game()`, host only), game over, room details (`room_details()`, only display fields plus online status), delete (`delete_room()`, host only) and leave (`leave_room()`).
   - `playerId($request)` is this browser's player. `isHost($request, $room)` takes the room as an argument, because inside `mutate()` you must check the fresh copy (the host may have just changed).
-  - `lobby_state()` is what the lobby polls, every `game.poll_interval_ms`; it slows down 5× while the tab is hidden. With `?since=<version>` it answers just `{unchanged: true}` when nothing changed. The lobby JS:
-    - re-renders the player list;
+  - `lobby_state()` is what the lobby polls, every `game.poll_interval_ms`; it slows down 5× while the tab is hidden. With `?since=<version>` it answers just `{unchanged: true, online}` when nothing changed. It first hands the host over if the host is offline. The lobby JS:
+    - re-renders the player list, and updates the "Offline" badges from `online` on every answer;
     - goes to the game screen when `started`;
     - reloads when `youAreHost` changes, to show or hide the host controls;
     - reloads on 403/404, so the middleware sends the browser to the main menu with the message.
@@ -116,25 +132,27 @@ JSON turns numeric array keys into object keys and back: `roundsData` keys come 
   - `gameAlreadyStarted($room)` guards the endpoints: players can't be changed after Start, and the game screen and guesses are refused before it.
   - `new_round_data()` builds a round; `make_new_rounds()` advances rounds and sets `endTime` once. With `shuffleEachRound` on, it reshuffles every player's `order` (via `shuffle_player_order($avoidFirstId)`) and starts the new round at order 0. It returns `true` when it just did that, which `finishRound()` puts in the `round_end` break as `orderShuffled`. Only the latest round's `currentPlayerTurn` is ever read, and every log stores `playerId`, so old rounds don't break when `order` changes.
   - **Game screen polling:** the game screen polls `game_screen_data()` every `game.poll_interval_ms` (5× slower while the tab is hidden), with `?since=<version>&event=<last event id>`.
-    - When the version matches and `needsUpdate()` is false (no timeout due), it answers just `{version, unchanged: true}`, without a write lock.
-    - Otherwise it runs `mutate()` (applies a due timeout, then `make_new_rounds()`) and returns `screenState()`.
-    - So **any player's poll applies a timeout**; there's no timeout endpoint anymore.
+    - When the version matches and `needsUpdate()` is false (no timeout due, host online, current player online), it answers just `{version, unchanged: true, online}`, without a write lock.
+    - Otherwise it runs `mutate()` (applies a due timeout, hands the host over, skips offline players, then `make_new_rounds()`) and returns `screenState()`.
+    - So **any player's poll applies a timeout or a skip**; there's no timeout endpoint.
   - `screenState()` is everything a screen gets:
-    - `you`, `is_my_turn`, `current_player_id/name`, `game_over`, `break`, the newer `events`, `last_event_id`, and the game data;
-    - it strips `loadedWordsList`, `events`, `eventSeq`, `break`, unrevealed `hints` and every player's `tokenHash` (via `RoomPlayers::listForBrowser()`);
+    - `you`, `is_my_turn`, `current_player_id/name`, `next_player_id` (`upcomingPlayerId()`: the next online player after the current one), `online`, `you_are_host`, `game_over`, `break`, the newer `events`, `last_event_id`, and the game data;
+    - it strips `loadedWordsList`, `events`, `eventSeq`, `break`, `kickedTokenHashes`, unrevealed `hints` and every player's `tokenHash` (via `RoomPlayers::listForBrowser()`);
     - an unanswered round's `currentWord` is replaced by `maskedWord()` (`_` for every hidden character), and its `wordId`/`packId` are removed, so the answer never reaches a browser before the round ends.
   - **Only the current player can act.** Both guess handlers and `show_hint()` call `actionRefusal()` first. It refuses when the game hasn't started or is finished, the round is already answered, a break is running (409), or it's not your turn (403, "Sekarang giliran X, bukan giliranmu."). The JS only enables the controls on your turn, outside a break.
   - **Turns:**
     - `currentTurnPlayer()` matches `order` strictly;
-    - `nextTurnOrder($room, $fromOrder)` returns the next `order` of a player without `leftAt` (`-1` = from the start);
+    - `nextTurnOrder($room, $fromOrder)` returns the next `order` of a player without `leftAt` (`-1` = from the start). It doesn't skip offline players; `skipOfflinePlayers()` does that afterwards, with a log entry and an event;
+    - `removeFromGame()` is the shared mid-game leave/kick;
     - `passTurn()` is the single place the turn passes. It sets the next player, bumps `turnCount` and resets `turnStartedAt`.
 
     **Any new code that passes the turn must use `passTurn()`**, or the next player inherits the old clock. **Any new action must also call `appendTurnLog()`** (or it won't show in the summary) **and `addEvent()`** (or the other screens won't show a notice).
   - **Server-timed breaks:**
     - `startBreak()` adds an event, stores `break` with `until`, and sets the current round's `turnStartedAt = until`. So the next clock starts when the break ends, no matter when each screen closes its popup. `activeBreak()` returns the break with `remainingMs` while it runs.
     - Every screen shows the same popup for the remaining time, once per `eventId`, then refreshes. The popup has no button, no outside click or Esc, and no hide animation: SweetAlert's hide animation kept it on screen for seconds after the break ended.
-    - The breaks: `game_start` (3 s, "Bersiap!"); `round_end` (4 s: the answer, who got it, the points, the next player, and "Urutan pemain diacak!" when `orderShuffled`; after the last round the screen goes to game over); and `timeout` (2.5 s). The lengths are the `*_BREAK_MS` constants in `GameController`.
-    - Other actions (`letter`, `sentence`, `hint`, `left`) are only events, shown as a toast on the other players' screens.
+    - The breaks: `game_start` (3 s, "Bersiap!"); `round_end` (4 s: the answer, who got it, the points, the next player, and "Urutan pemain diacak!" when `orderShuffled`; after the last round the screen goes to game over); `timeout` (2.5 s); and `game_ended` (3 s, host ended the game early, then game over). The lengths are the `*_BREAK_MS` constants in `GameController`.
+    - Other actions (`letter`, `sentence`, `hint`, `left`, `kicked`, `skipped`, `host_changed`) are only events, shown as a toast on the other players' screens (`host_changed` also on the new host's own screen).
+  - **Turn glow** (game screen JS `updateTurnGlow()`, CSS `.turn-glow-now` / `.turn-glow-next` on `.main-content-area`): a soft inset `box-shadow`, green (`--bs-success-rgb`) while it's your turn, yellow (`--bs-warning-rgb`) when you're `next_player_id` outside a break, or when your turn starts after the current break. The turn banner uses the same colours. An inset shadow on the scroll container stays on its edges while the content scrolls.
   - `applyTurnTimeoutIfExpired()` is the only place a timeout happens. It runs at the start of `game_screen_data()`, both guess handlers and `show_hint()`. It applies at most one timeout per call and does nothing before the time is up, so calling it repeatedly is safe. When an action's own request applies a due timeout, that action answers `{state: 'timeout'}` instead.
   - `finishRound()` ends a round (a correct sentence or the last letter): it marks the round answered, calls `make_new_rounds()` and starts the `round_end` break.
   - `game_over_screen()` builds the summary with `buildGameSummary()`. It loads `WordsList::all()` once and calls `WordsList::wordInfo()` for each round's `desc`/`image`. If there's no `packId` (older games), it falls back to matching the word text.
@@ -143,7 +161,7 @@ JSON turns numeric array keys into object keys and back: `roundsData` keys come 
 - `app/Services/MainService.php`: helpers.
   - `returnAllLettersAsArray()` returns the guessable characters, A–Z and 0–9. Each round copies it into `availableLetters`.
   - `hintPenalty()`, `hintUnlocksAfterTurn()` and `turnTimeoutPenalty()` read config with no fallback; the defaults live only in `config/game.php`.
-- `config/game.php`: `hint_penalty` (`GAME_HINT_PENALTY`, default 5), `hint_unlocks_after_turn` (`GAME_HINT_UNLOCKS_AFTER_TURN`, default 5), `turn_timeout_penalty` (`GAME_TURN_TIMEOUT_PENALTY`, default 35), `room_idle_hours` (`GAME_ROOM_IDLE_HOURS`, default 24), `room_cleanup_every_minutes` (`GAME_ROOM_CLEANUP_EVERY_MINUTES`, default 10) and `poll_interval_ms` (`GAME_POLL_INTERVAL_MS`, default 1000, at least 250).
+- `config/game.php`: `hint_penalty` (`GAME_HINT_PENALTY`, default 5), `hint_unlocks_after_turn` (`GAME_HINT_UNLOCKS_AFTER_TURN`, default 5), `turn_timeout_penalty` (`GAME_TURN_TIMEOUT_PENALTY`, default 35), `room_idle_hours` (`GAME_ROOM_IDLE_HOURS`, default 24), `room_cleanup_every_minutes` (`GAME_ROOM_CLEANUP_EVERY_MINUTES`, default 10) `poll_interval_ms` (`GAME_POLL_INTERVAL_MS`, default 1000, at least 250) and `player_offline_after_seconds` (`GAME_PLAYER_OFFLINE_AFTER_SECONDS`, default 30; see Presence).
 - Views in `resources/views/`: `layouts/main-layout.blade.php`, with header, rules and credits modals, and `@inject('mainService', …)`. Plus `game-views/{main-menu,lobby,game-screen,game-over-screen}.blade.php`. The front end is Bootstrap 5.3, jQuery 4 and SweetAlert2. Tailwind/Vite are installed but not used.
 
 ## Game rules (keep the rules modal in sync)
@@ -169,6 +187,9 @@ JSON turns numeric array keys into object keys and back: `roundsData` keys come 
   - a guess or hint that arrives after the time is up is refused;
   - the bar in JS counts down from the server's `remaining_ms` (so the PC's clock doesn't matter), but the server decides when time is up.
 - **Turn order:** shuffled once at Start. Without "Acak Urutan Tiap Ronde", it stays fixed and each new round starts with the player after whoever ended the last round. With it, the order is reshuffled every new round, and the previous round's first player never goes first again. The 4 s round-end break then also says "Urutan pemain diacak!" (never after the last round). Players who left mid-game are skipped.
+- **Leaving, kicked and offline players:** players who left or were kicked never get a turn again. Offline players (no poll for `offlineAfterSeconds()`) are skipped with no penalty until they're back. With a turn time limit shorter than that, a player who goes offline mid-turn gets the timeout penalty first.
+- **Host:** if the host goes offline, another online player becomes host. The host can kick players and end the game early from "Detail Room"; ending early goes to the game over screen with the current scores, and the unfinished round shows as "Tidak terjawab".
+- **Turn glow:** the white area glows green on your turn and yellow when you're next.
 - **Leaderboard ties** are sorted by name (A–Z, case-insensitive), not by `order`, since `order` can change every round.
 - **Rounds:** at least 2 players, 1–16 rounds, capped at the number of words available.
 

@@ -24,6 +24,7 @@ Route::name('game.')->prefix('game/{roomCode}')->where(['roomCode' => RoomStore:
     Route::get('/lobby-state', [GameController::class, 'lobby_state'])->name('lobby-state');
     Route::get('/get-words-list', [GameController::class,'get_words_list'])->name('get-words-list');
     Route::post('/kick-player', [GameController::class,'kick_player'])->name('kick-player');
+    Route::post('/end-game', [GameController::class,'end_game'])->name('end-game');
 
     Route::post('/start-game', [GameController::class,'start_game'])->name('start-game');
     Route::get('/game-screen', [GameController::class,'game_screen'])->name('game-screen');

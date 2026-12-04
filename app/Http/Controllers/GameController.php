@@ -23,9 +23,13 @@ class GameController extends Controller
     private const START_BREAK_MS = 3000;   // "Bersiap!" saat game dimulai, supaya semua layar sempat pindah dari lobby
     private const ROUND_BREAK_MS = 4000;   // popup kalimat yang benar setelah ronde selesai
     private const TIMEOUT_BREAK_MS = 2500; // pemberitahuan waktu giliran habis
+    private const END_BREAK_MS = 3000;     // host mengakhiri game, sebelum semua layar pindah ke hasil akhir
     private const EVENTS_KEPT = 30;        // event terakhir yang disimpan di room (lihat addEvent)
 
     protected $mainService;
+
+    // Cache RoomStore::lastSeen() untuk request ini (lihat lastSeen())
+    private ?array $lastSeenCache = null;
 
     public function __construct(MainService $mainService)
     {
@@ -70,11 +74,6 @@ class GameController extends Controller
         return response()->json(['error' => 'Hanya host yang bisa melakukan ini.'], 403);
     }
 
-    private function playersLockedResponse()
-    {
-        return response()->json(['error' => 'Game sudah dimulai, daftar pemain tidak bisa diubah.'], 422);
-    }
-
     private function gameNotReadyResponse()
     {
         return response()->json(['error' => 'Game belum dimulai atau data ronde tidak ditemukan.'], 409);
@@ -117,15 +116,26 @@ class GameController extends Controller
     public function lobby_state(Request $request)
     {
         $room = $this->roomSnapshot($request);
+        if ($this->hostNeedsHandover($room)) {
+            // Host offline: pindahkan ke pemain lain yang online, supaya game tetap bisa dimulai
+            $room = RoomStore::mutate($this->roomCode($request), function (array &$fresh) {
+                $this->handOverHostIfOffline($fresh);
+                return $fresh;
+            });
+            // version di $room masih yang lama, jadi polling berikutnya otomatis memuat data lengkap lagi
+        }
         $version = (int) ($room['version'] ?? 0);
+        $online = $this->onlineIds($room);
 
         if ((string) $request->query('since', '') === (string) $version) {
-            return response()->json(['version' => $version, 'unchanged' => true]);
+            // Status online tidak mengubah version room, jadi selalu ikut dikirim
+            return response()->json(['version' => $version, 'unchanged' => true, 'online' => $online]);
         }
 
         $players = array_values(RoomPlayers::listForBrowser($room));
         foreach ($players as $index => $player) {
             $players[$index]['isYou'] = $player['id'] === $this->playerId($request);
+            $players[$index]['online'] = in_array($player['id'], $online, true);
         }
 
         return response()->json([
@@ -138,7 +148,10 @@ class GameController extends Controller
         ]);
     }
 
-    // Host mengeluarkan pemain lain dari lobby (sebelum game dimulai)
+    /**
+     * Host mengeluarkan pemain lain. Di lobby pemainnya dihapus dari daftar; di tengah game dia diperlakukan
+     * seperti keluar sendiri (lihat removeFromGame). Setelah game selesai tidak bisa lagi.
+     */
     public function kick_player(Request $request)
     {
         $player_id = (string) $request->input('player_id');
@@ -147,17 +160,56 @@ class GameController extends Controller
             if (!$this->isHost($request, $room)) {
                 return $this->hostOnlyResponse();
             }
-            if ($this->gameAlreadyStarted($room)) {
-                return $this->playersLockedResponse();
+            if (!empty($room['endTime'])) {
+                return response()->json(['error' => 'Game sudah selesai.'], 409);
             }
             if ($player_id === $this->playerId($request)) {
                 return response()->json(['error' => 'Host tidak bisa mengeluarkan diri sendiri. Pakai "Keluar Room".'], 422);
             }
 
-            // Pemain yang sudah tidak ada (misal tombol × diklik dua kali, atau dia sudah keluar sendiri) cukup diabaikan
-            if ($player_id !== '' && isset($room['playersList'][$player_id])) {
+            // Pemain yang sudah tidak ada / sudah keluar (misal tombolnya diklik dua kali) cukup diabaikan
+            if ($player_id === '' || !isset($room['playersList'][$player_id]) || !empty($room['playersList'][$player_id]['leftAt'])) {
+                return response()->json(['success' => true], 200);
+            }
+
+            if ($this->gameAlreadyStarted($room)) {
+                $this->removeFromGame($room, $player_id, 'kicked');
+            } else {
+                $room['kickedTokenHashes'][] = $room['playersList'][$player_id]['tokenHash'];
                 unset($room['playersList'][$player_id]);
             }
+
+            return response()->json(['success' => true], 200);
+        });
+    }
+
+    /**
+     * Host mengakhiri game sekarang juga: semua layar melihat jeda singkat (beserta jawaban ronde yang sedang
+     * berjalan), lalu pindah ke hasil akhir dengan skor saat ini. Ronde yang sedang berjalan tercatat "tidak terjawab".
+     */
+    public function end_game(Request $request)
+    {
+        return RoomStore::mutate($this->roomCode($request), function (array &$room) use ($request) {
+            if (!$this->isHost($request, $room)) {
+                return $this->hostOnlyResponse();
+            }
+            if (!$this->gameAlreadyStarted($room) || empty($room['roundsData'])) {
+                return $this->gameNotReadyResponse();
+            }
+            if (!empty($room['endTime'])) {
+                return response()->json(['error' => 'Game sudah selesai.'], 409);
+            }
+
+            $round = end($room['roundsData']);
+            $host = $room['playersList'][$this->playerId($request)];
+            $room['endTime'] = now('Asia/Jakarta')->toDateTimeString();
+            $this->startBreak($room, 'game_ended', self::END_BREAK_MS, [
+                'playerId' => $host['id'],
+                'playerName' => $host['name'],
+                'roundNumber' => (int) $round['roundNumber'],
+                // Jawaban ronde yang belum selesai, supaya tidak penasaran (ronde yang sudah terjawab tidak perlu)
+                'answer' => $round['isAnswered'] ? null : trim(strtoupper((string) $round['currentWord'])),
+            ]);
 
             return response()->json(['success' => true], 200);
         });
@@ -376,7 +428,8 @@ class GameController extends Controller
         $sinceEvent = is_numeric($sinceEvent) ? (int) $sinceEvent : null;
 
         if ($since !== null && (string) $since === (string) ($snapshot['version'] ?? '') && !$this->needsUpdate($snapshot)) {
-            return response()->json(['version' => (int) $snapshot['version'], 'unchanged' => true]);
+            // Status online tidak mengubah version room, jadi selalu ikut dikirim
+            return response()->json(['version' => (int) $snapshot['version'], 'unchanged' => true, 'online' => $this->onlineIds($snapshot)]);
         }
 
         return RoomStore::mutate($this->roomCode($request), function (array &$room) use ($request, $sinceEvent) {
@@ -386,6 +439,8 @@ class GameController extends Controller
 
             $before = $room;
             $this->applyTurnTimeoutIfExpired($room);
+            $this->handOverHostIfOffline($room);
+            $this->skipOfflinePlayers($room);
             $this->make_new_rounds($room);
             // Hanya untuk room yang dimulai sebelum ada jeda dari server (jam giliran null tanpa jeda)
             $this->startTurnClockIfPaused($room);
@@ -409,7 +464,10 @@ class GameController extends Controller
 
         $round = end($room['roundsData']);
 
-        return $this->timeoutDue($room) || (!$round['isAnswered'] && !isset($round['turnStartedAt']));
+        return $this->timeoutDue($room)
+            || (!$round['isAnswered'] && !isset($round['turnStartedAt']))
+            || $this->hostNeedsHandover($room)
+            || $this->currentPlayerOffline($room);
     }
 
     /**
@@ -420,7 +478,13 @@ class GameController extends Controller
     {
         $roomForBrowser = $room;
         $roomForBrowser['playersList'] = RoomPlayers::listForBrowser($room);
-        unset($roomForBrowser['loadedWordsList'], $roomForBrowser['events'], $roomForBrowser['eventSeq'], $roomForBrowser['break']);
+        unset(
+            $roomForBrowser['loadedWordsList'],
+            $roomForBrowser['events'],
+            $roomForBrowser['eventSeq'],
+            $roomForBrowser['break'],
+            $roomForBrowser['kickedTokenHashes']
+        );
         foreach ($roomForBrowser['roundsData'] as $roundNumber => $round) {
             unset($roomForBrowser['roundsData'][$roundNumber]['hints']);
             if (empty($round['isAnswered'])) {
@@ -443,6 +507,10 @@ class GameController extends Controller
             'is_my_turn' => $isMyTurn,
             'current_player_id' => $current['id'] ?? null,
             'current_player_name' => $current['name'] ?? '',
+            // Untuk tanda "bersiap" (kuning) di layar pemain berikutnya
+            'next_player_id' => empty($room['endTime']) ? $this->upcomingPlayerId($room) : null,
+            'online' => $this->onlineIds($room),
+            'you_are_host' => $this->isHost($request, $room),
             'game_over' => !empty($room['endTime']),
             'game_session_data' => $roomForBrowser,
             'current_turn' => $this->getCurrentTurnNumber($room),
@@ -582,6 +650,161 @@ class GameController extends Controller
         $break['remainingMs'] = $remaining;
 
         return $break;
+    }
+
+    // ===== Pemain online / offline (lihat RoomStore::touchPresence) =====
+
+    // [id pemain => detik epoch], dibaca sekali per request. Browser yang sedang request ini sudah di-touch RoomAccess.
+    private function lastSeen(array $room): array
+    {
+        return $this->lastSeenCache ??= RoomStore::lastSeen((string) ($room['code'] ?? ''));
+    }
+
+    // Id pemain yang belum keluar dan masih online
+    private function onlineIds(array $room): array
+    {
+        return RoomPlayers::onlineIds($room, $this->lastSeen($room));
+    }
+
+    private function isOnline(array $room, string $playerId): bool
+    {
+        return in_array($playerId, $this->onlineIds($room), true);
+    }
+
+    // Host sedang offline (atau sudah keluar) dan ada pemain lain yang online, selama game belum selesai
+    private function hostNeedsHandover(array $room): bool
+    {
+        if (!empty($room['endTime'])) {
+            return false;
+        }
+
+        $online = $this->onlineIds($room);
+
+        return !empty($online) && !in_array((string) ($room['hostPlayerId'] ?? ''), $online, true);
+    }
+
+    // Pindahkan host ke pemain online yang paling dulu bergabung. Host lama tetap pemain biasa kalau kembali online.
+    private function handOverHostIfOffline(array &$room): void
+    {
+        if (!$this->hostNeedsHandover($room)) {
+            return;
+        }
+
+        $oldId = (string) ($room['hostPlayerId'] ?? '');
+        $newId = RoomPlayers::nextHost($room, $oldId, $this->onlineIds($room));
+        if ($newId === null) {
+            return;
+        }
+
+        $room['hostPlayerId'] = $newId;
+        $this->addEvent($room, 'host_changed', [
+            'playerId' => $newId,
+            'playerName' => $room['playersList'][$newId]['name'],
+            'oldHostName' => $room['playersList'][$oldId]['name'] ?? null,
+        ]);
+    }
+
+    // Pemain yang sedang giliran offline, di luar jeda, dan masih ada pemain lain yang online
+    private function currentPlayerOffline(array $room): bool
+    {
+        if (!$this->gameAlreadyStarted($room) || !empty($room['endTime']) || empty($room['roundsData'])) {
+            return false;
+        }
+
+        $round = end($room['roundsData']);
+        if ($round['isAnswered'] || $this->activeBreak($room) !== null) {
+            return false;
+        }
+
+        $current = $this->currentTurnPlayer($room);
+
+        return $current !== null && !empty($this->onlineIds($room)) && !$this->isOnline($room, $current['id']);
+    }
+
+    /**
+     * Lewati giliran pemain yang offline (tanpa pengurangan skor), sampai giliran jatuh ke pemain yang online.
+     * Tiap giliran yang dilewati dicatat di turnLog dan jadi event, supaya semua layar tahu kenapa gilirannya pindah.
+     */
+    private function skipOfflinePlayers(array &$room): void
+    {
+        $count = count($room['playersList'] ?? []);
+        for ($i = 0; $i < $count && $this->currentPlayerOffline($room); $i++) {
+            $round = end($room['roundsData']);
+            $player = $this->currentTurnPlayer($room);
+
+            $this->appendTurnLog($room, (int) $round['roundNumber'], 'skipped', $player['id'], (int) $round['turnCount'], null, null, 0);
+            $this->passTurn($room);
+
+            $next = $this->currentTurnPlayer($room);
+            $this->addEvent($room, 'skipped', [
+                'playerId' => $player['id'],
+                'playerName' => $player['name'],
+                'nextPlayerId' => $next['id'] ?? null,
+                'nextPlayerName' => $next['name'] ?? null,
+            ]);
+        }
+    }
+
+    // Pemain online berikutnya setelah yang sedang giliran (untuk tanda "bersiap" di layarnya). Null kalau tidak ada.
+    private function upcomingPlayerId(array $room): ?string
+    {
+        $current = $this->currentTurnPlayer($room);
+        if ($current === null) {
+            return null;
+        }
+
+        $byOrder = [];
+        foreach ($room['playersList'] as $player) {
+            if ($player['order'] !== null) {
+                $byOrder[(int) $player['order']] = $player;
+            }
+        }
+
+        $online = $this->onlineIds($room);
+        $count = count($room['playersList']);
+        for ($step = 1; $step < $count; $step++) {
+            $player = $byOrder[((int) $current['order'] + $step) % $count] ?? null;
+            if ($player !== null && in_array($player['id'], $online, true)) {
+                return $player['id'];
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Keluarkan pemain dari game yang sedang berjalan (keluar sendiri: 'left', dikeluarkan host: 'kicked').
+     * Pemainnya tetap di playersList (skor dan urutannya masih dipakai), tapi tokenHash-nya dihapus dan diberi leftAt,
+     * jadi tidak bisa kembali dan gilirannya dilewati (nextTurnOrder). Kalau sedang gilirannya, giliran langsung pindah;
+     * kalau sedang jeda, jam pemain berikutnya tetap mulai saat jeda selesai.
+     */
+    private function removeFromGame(array &$room, string $playerId, string $type): void
+    {
+        if ($type === 'kicked' && !empty($room['playersList'][$playerId]['tokenHash'])) {
+            // Supaya browser pemain itu mendapat pesan "dikeluarkan oleh host" (lihat RoomAccess)
+            $room['kickedTokenHashes'][] = $room['playersList'][$playerId]['tokenHash'];
+        }
+        unset($room['playersList'][$playerId]['tokenHash']);
+        $room['playersList'][$playerId]['leftAt'] = now('Asia/Jakarta')->toDateTimeString();
+        if ($type === 'kicked') {
+            $room['playersList'][$playerId]['kicked'] = true;
+        }
+
+        $round = end($room['roundsData']);
+        if ($round && !$round['isAnswered']) {
+            $this->appendTurnLog($room, (int) $round['roundNumber'], $type, $playerId, (int) $round['turnCount'], null, null, 0);
+            $current = $this->currentTurnPlayer($room);
+            if ($current !== null && $current['id'] === $playerId) {
+                $break = $room['break'] ?? null;
+                $breakUntil = is_array($break) && (int) $break['until'] > $this->nowMs() ? (int) $break['until'] : null;
+                $this->passTurn($room, $breakUntil);
+            }
+        }
+
+        $this->addEvent($room, $type, [
+            'playerId' => $playerId,
+            'playerName' => $room['playersList'][$playerId]['name'],
+        ]);
     }
 
     /**
@@ -1082,6 +1305,12 @@ class GameController extends Controller
     public function room_details(Request $request)
     {
         $room = $this->roomSnapshot($request);
+        $online = $this->onlineIds($room);
+        $players = RoomPlayers::listForBrowser($room);
+        foreach ($players as $id => $player) {
+            $players[$id]['online'] = in_array((string) $id, $online, true);
+            $players[$id]['isYou'] = (string) $id === $this->playerId($request);
+        }
 
         return response()->json([
             'code' => $room['code'],
@@ -1089,7 +1318,8 @@ class GameController extends Controller
             'sessionCreatedAt' => $room['sessionCreatedAt'] ?? null,
             'startTime' => $room['startTime'] ?? null,
             'endTime' => $room['endTime'] ?? null,
-            'playersList' => RoomPlayers::listForBrowser($room),
+            'playersList' => $players,
+            // Tombol host di modal (keluarkan pemain, akhiri game, hapus room) mengikuti host saat ini, bukan saat halaman dibuka
             'youAreHost' => $this->isHost($request, $room),
         ]);
     }
@@ -1110,8 +1340,7 @@ class GameController extends Controller
     /**
      * Keluar dari room. Browser ini melupakan room-nya (cookie dihapus), lalu:
      * - di lobby: pemainnya dihapus dari daftar;
-     * - di tengah game: pemainnya tetap di daftar (skor dan urutan giliran masih dipakai), tapi tokenHash-nya
-     *   dihapus dan diberi leftAt, jadi tidak bisa kembali. Gilirannya belum dilewati otomatis (fase 4);
+     * - di tengah game: pemainnya tetap di daftar, tapi tidak bisa kembali dan gilirannya dilewati (removeFromGame);
      * - setelah game selesai: room tidak diubah, supaya ringkasannya tetap utuh.
      * Kalau host yang keluar, host pindah ke pemain yang paling dulu bergabung. Kalau tidak ada pemain lagi, room dihapus.
      */
@@ -1126,32 +1355,14 @@ class GameController extends Controller
             }
 
             if ($this->gameAlreadyStarted($room)) {
-                unset($room['playersList'][$playerId]['tokenHash']);
-                $room['playersList'][$playerId]['leftAt'] = now('Asia/Jakarta')->toDateTimeString();
-
-                // Giliran pemain yang keluar dilewati (nextTurnOrder). Kalau dia keluar saat gilirannya sendiri,
-                // giliran langsung pindah; kalau sedang jeda, jam pemain berikutnya tetap mulai saat jeda selesai.
-                $round = end($room['roundsData']);
-                if ($round && !$round['isAnswered']) {
-                    $roundNumber = (int) $round['roundNumber'];
-                    $this->appendTurnLog($room, $roundNumber, 'left', $playerId, (int) $round['turnCount'], null, null, 0);
-                    $current = $this->currentTurnPlayer($room);
-                    if ($current !== null && $current['id'] === $playerId) {
-                        $break = $room['break'] ?? null;
-                        $breakUntil = is_array($break) && (int) $break['until'] > $this->nowMs() ? (int) $break['until'] : null;
-                        $this->passTurn($room, $breakUntil);
-                    }
-                }
-                $this->addEvent($room, 'left', [
-                    'playerId' => $playerId,
-                    'playerName' => $room['playersList'][$playerId]['name'],
-                ]);
+                $this->removeFromGame($room, $playerId, 'left');
             } else {
                 unset($room['playersList'][$playerId]);
             }
 
             if ((string) ($room['hostPlayerId'] ?? '') === $playerId) {
-                $room['hostPlayerId'] = RoomPlayers::nextHost($room, $playerId);
+                // Pemain yang online didahulukan
+                $room['hostPlayerId'] = RoomPlayers::nextHost($room, $playerId, $this->onlineIds($room));
             }
 
             // Tidak ada pemain yang tersisa

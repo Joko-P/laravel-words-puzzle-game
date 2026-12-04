@@ -108,17 +108,51 @@ class RoomPlayers
 
     /**
      * Host pengganti: pemain yang paling dulu bergabung (urutan playersList), selain $exceptId,
-     * dan yang belum keluar dari game. Null kalau tidak ada.
+     * dan yang belum keluar dari game. Kalau $onlineIds diberikan, pemain yang online didahulukan.
+     * Null kalau tidak ada.
      */
-    public static function nextHost(array $room, ?string $exceptId): ?string
+    public static function nextHost(array $room, ?string $exceptId, ?array $onlineIds = null): ?string
     {
+        $fallback = null;
         foreach ($room['playersList'] ?? [] as $id => $player) {
-            if ((string) $id !== $exceptId && empty($player['leftAt'])) {
+            if ((string) $id === $exceptId || !empty($player['leftAt'])) {
+                continue;
+            }
+            if ($onlineIds === null || in_array((string) $id, $onlineIds, true)) {
                 return (string) $id;
+            }
+            $fallback ??= (string) $id;
+        }
+
+        return $fallback;
+    }
+
+    /**
+     * Berapa detik tanpa polling sebelum pemain dianggap offline. Selalu lebih lama dari polling tab yang
+     * tidak terlihat (5x interval), supaya pemain yang sekadar pindah tab tidak ikut dianggap offline.
+     */
+    public static function offlineAfterSeconds(): int
+    {
+        $hiddenPollSeconds = (int) ceil(max(250, (int) config('game.poll_interval_ms')) * 5 / 1000);
+
+        return max(10, (int) config('game.player_offline_after_seconds'), $hiddenPollSeconds + 5);
+    }
+
+    /**
+     * Id pemain yang masih di room (belum keluar) dan terlihat dalam offlineAfterSeconds() terakhir.
+     * $lastSeen = RoomStore::lastSeen().
+     */
+    public static function onlineIds(array $room, array $lastSeen): array
+    {
+        $since = time() - self::offlineAfterSeconds();
+        $online = [];
+        foreach ($room['playersList'] ?? [] as $id => $player) {
+            if (empty($player['leftAt']) && isset($lastSeen[(string) $id]) && $lastSeen[(string) $id] >= $since) {
+                $online[] = (string) $id;
             }
         }
 
-        return null;
+        return $online;
     }
 
     // Satu pemain, tanpa hash token, dengan URL avatar untuk browser ini
