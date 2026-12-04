@@ -23,7 +23,8 @@ class RoomStore
     // Tanpa 0/O dan 1/I, supaya kode mudah dibaca dan diketik
     public const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
     public const CODE_PATTERN = '[A-HJ-NP-Z2-9]{6}';
-    public const SCHEMA = 1;
+    // 2 = tiap pemain punya token sendiri (fase 2). Room schema 1 (ownerTokenHash) tidak bisa dibuka lagi.
+    public const SCHEMA = 2;
 
     public static function baseDir(): string
     {
@@ -40,21 +41,12 @@ class RoomStore
         return hash('sha256', $token);
     }
 
-    // Cek token pemilik room (dari cookie) dengan hash yang disimpan di room
-    public static function checkOwner(array $room, ?string $token): bool
-    {
-        if ($token === null || $token === '' || empty($room['ownerTokenHash'])) {
-            return false;
-        }
-
-        return hash_equals((string) $room['ownerTokenHash'], self::hashToken($token));
-    }
-
     /**
      * Buat room baru dan kembalikan kodenya. mkdir() gagal kalau foldernya sudah ada,
      * jadi dua room tidak mungkin mendapat kode yang sama walaupun dibuat bersamaan.
+     * $makeHost(array $room) membuat entry pemain host (lihat RoomPlayers::make), yang langsung jadi pemain pertama.
      */
-    public static function create(string $roomName, string $ownerToken): string
+    public static function create(string $roomName, callable $makeHost): string
     {
         $base = self::baseDir();
         if (!is_dir($base)) {
@@ -73,7 +65,7 @@ class RoomStore
                 'code' => $code,
                 'roomName' => $roomName,
                 'version' => 1,
-                'ownerTokenHash' => self::hashToken($ownerToken),
+                'hostPlayerId' => null,
                 'sessionCreatedAt' => $now,
                 'updatedAt' => $now,
                 'startTime' => null,
@@ -84,6 +76,10 @@ class RoomStore
                 'roundsAmount' => 1,
                 'currentRound' => 1,
             ];
+
+            $host = $makeHost($state);
+            $state['playersList'][$host['id']] = $host;
+            $state['hostPlayerId'] = $host['id'];
 
             $lock = self::lock($code, LOCK_EX);
             try {

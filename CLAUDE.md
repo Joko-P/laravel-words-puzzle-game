@@ -2,7 +2,14 @@
 
 A Laravel 13 (PHP 8.3+) party game in Indonesian, a bit like hangman. Players take turns guessing a letter or the whole phrase, and can buy hints.
 
-**It is being turned into real multiplayer (polling, no database), in phases.** Phase 1 is done: game state lives in JSON room files instead of the session. Until phases 2–3 land, **one game master still runs it on one screen**: players sit together, say what they want to do, and the game master clicks it in. The plan and decisions are in Claude's memory (`deferred-features`): no database ever (it must run on any PC with only PHP + Composer), no cron, polling with a configurable interval, server-timed breaks between rounds, the room code in the URL.
+**It is being turned into real multiplayer (polling, no database), in phases.**
+- Phase 1 (done): game state lives in JSON room files instead of the session.
+- Phase 2 (done): each player joins from their own browser with a room code, name and avatar. The host picks the packs and presses Start, and the lobby updates by polling.
+- Phase 3 (next): the game screen doesn't poll yet, and **anyone in the room can still act for the current player**. Other screens only update when reloaded.
+
+The plan and decisions are in Claude's memory (`deferred-features`): no database ever (it must run on any PC with only PHP + Composer), no cron, polling with a configurable interval, server-timed breaks between rounds, the room code in the URL.
+
+To play from other devices, run `php artisan serve --host=0.0.0.0` and open the PC's LAN IP. The lobby's invite link uses whatever address the host's browser used, so a host on `127.0.0.1` gets a link only that PC can open.
 
 UI text and code comments are in **Indonesian**. Keep new UI strings and comments in Indonesian too.
 
@@ -33,17 +40,38 @@ storage/app/private/rooms/.last-cleanup       ← stamp for the lazy cleanup
 ```
 
 - **Never read or write `state.json` directly.** Use `RoomStore::read($code)` (shared lock) or `RoomStore::mutate($code, function (array &$room) { … })` (exclusive lock). `mutate()` writes only if `$room` changed: it bumps `version`, sets `updatedAt`, writes `state.json.tmp` and renames it over `state.json`, so the file is never half-written. It returns the callback's return value. Controllers build their response **inside** the callback, so a whole action happens under one lock. It throws `App\Exceptions\RoomNotFoundException`, which renders as JSON 404 or a redirect to the main menu, if the room is gone. Readers take the lock too, because on Windows a locked file can't be read or replaced underneath someone else.
-- **Who may open a room:** the browser that created it. On "Buat Room", `MainController::start_new_game` makes a random token, stores its sha256 hash as `ownerTokenHash` and sets the encrypted cookie `tk_room` = `{code, token}` (`app/Services/RoomCookie.php`, 7 days, one room per browser). `RoomAccess` middleware checks it on every `game/{roomCode}/…` route. Phase 2 moves the token onto player entries (host and joined players).
-- **The session holds no game data anymore**, only CSRF, flash errors and `emojiDeck`. The main menu drops the old `gameSessions` / `current_game` keys.
+- **Who may open a room: its players.**
+  - "Buat Room" (`MainController::start_new_game`: room name, your name, avatar) and "Gabung Room" (`join_room`: code, name, avatar) each give the browser a random token.
+  - The token's sha256 hash goes on that player's entry as `tokenHash`, and the browser gets the encrypted cookie `tk_room` = `{code, token}` (`app/Services/RoomCookie.php`, 7 days).
+  - `RoomAccess` middleware finds the player whose `tokenHash` matches, on every `game/{roomCode}/…` route.
+  - The creator is the first player and the host (`hostPlayerId`).
+- **One browser = one player in one room.** Creating or joining is refused while the cookie's room still exists, the browser is a player there, and its game isn't finished (`mustLeaveFirst()`). A finished room is simply left behind. To play two players on one PC, use a second browser or a private window.
+- **Joining:**
+  - only before Start;
+  - names are unique per room, case-insensitive, `[\w\- ]`, max 20;
+  - avatars are unique per room;
+  - all checked inside `mutate()`.
+
+  The join form calls `room-preview/{code}` (throttled, like `join-room`) to show the room name and grey out taken avatars. The lobby's invite link is `/?join=CODE`, which opens that form with the code filled in.
+- **Leaving** (`leave_room()`, "Keluar Room" in the lobby, room details and main menu):
+  - in the lobby, the player is removed;
+  - mid-game, they stay in `playersList` (their score and turn order are still used) but lose `tokenHash` and get `leftAt`. **Their turns aren't skipped yet** (phase 4);
+  - after game over, the room isn't touched.
+
+  If the host leaves, `hostPlayerId` passes to the earliest-joined player still in the room. If nobody is left, the room is deleted (after `mutate()` returns, because `delete()` takes the same lock).
+- **Host-only, checked on the server:** start, kick (lobby only, not yourself) and delete room. The lobby only shows the pack settings, Start and the kick buttons to the host.
+- **Never send `tokenHash` to a browser.** Every player list leaving the server goes through `RoomPlayers::listForBrowser()` / `forBrowser()`. That removes `tokenHash`, adds `isHost`, and builds `profilePicPath` with `asset()` for the current request. The path isn't stored, because the host's `127.0.0.1` URL wouldn't load on a phone that opened the LAN IP.
+- **The session holds no game data anymore**, only CSRF and flash messages. The main menu drops the old `gameSessions` / `current_game` / `emojiDeck` keys.
+- Rooms from phase 1 (`schema` 1, `ownerTokenHash`) can't be opened anymore; their cookie is forgotten and the lazy cleanup deletes them.
 - **Lazy cleanup, no cron:** `CleanupAbandonedRooms` (terminable middleware on the `web` group, non-AJAX GET only) calls `RoomStore::cleanupIfDue()` after the response is sent. It runs at most once every `game.room_cleanup_every_minutes` (10) and deletes rooms whose `state.json` hasn't changed for `game.room_idle_hours` (24).
 - `storage/app/private/` is git-ignored. Room files contain every answer (`loadedWordsList`, `currentWord`), so they must never be web-reachable. The web root must be `public/`.
 
 Room keys (the same as the old session game, so the game logic didn't change):
 
 - Room:
-  - `schema` (1), `code`, `roomName` (display only, any characters, max 40, always escaped), `version`, `updatedAt`, `ownerTokenHash`
+  - `schema` (2), `code`, `roomName` (display only, any characters, max 40, always escaped), `version`, `updatedAt`, `hostPlayerId`
   - `sessionCreatedAt`, `startTime`, `endTime`
-  - `playersList`: `[id => {id, name, profilePicID, profilePicPath, score, order}]`
+  - `playersList`: `[id => {id, name, profilePicID, score, order, tokenHash, joinedAt, leftAt?}]`, in join order (`RoomPlayers` builds entries). `order` is `null` until Start.
   - `loadedWordsList`: shuffled word entries for the game, `{id, packId, word, hints}`. `desc` and `image` are deliberately left out to keep the room file small; the game over summary looks them up in the pack files.
   - `roundsAmount`, `currentRound`
   - `turnTimeLimit`: seconds per turn set in the lobby (0 = no limit)
@@ -62,25 +90,39 @@ JSON turns numeric array keys into object keys and back: `roundsData` keys come 
 
 ## Code map
 
-- `routes/web.php`: menu routes (`/`, `start-new-game`, `continue` = back to the cookie's room, `get-random-picture`), plus the `game/{roomCode}/…` group (route names `game.*`, `roomCode` constrained to `RoomStore::CODE_PATTERN`) behind the `roomAccess` middleware.
-  - `app/Http/Middleware/RoomAccess.php`: the room must exist and the `tk_room` cookie's token must match. Otherwise it redirects to the main menu with a message (403/404 JSON for AJAX). On success it puts the room on `$request->attributes` (`room`) and shares `$currentRoom` (`code`, `name`) with every view. Views build room URLs as `route('game.…', ['roomCode' => $currentRoom['code']])`.
+- `routes/web.php`:
+  - menu routes: `/`, `start-new-game`, `join-room`, `room-preview/{code}`, and `continue` (back to the cookie's room). `join-room` and `room-preview` are throttled to 30 per minute;
+  - the `game/{roomCode}/…` group (route names `game.*`, `roomCode` constrained to `RoomStore::CODE_PATTERN`) behind the `roomAccess` middleware.
+  - `app/Http/Middleware/RoomAccess.php`: the room must exist and the `tk_room` cookie's token must match one of its players. Otherwise it redirects to the main menu with a message (403/404 JSON for AJAX) and forgets a cookie that points at this room. On success it puts `room` and `playerId` on `$request->attributes` and shares `$currentRoom` (`code`, `name`, `playerId`, `isHost`) with every view. Views build room URLs as `route('game.…', ['roomCode' => $currentRoom['code']])`.
   - `app/Http/Middleware/CleanupAbandonedRooms.php`: see the lazy cleanup above. Both are registered in `bootstrap/app.php`.
-- `app/Http/Controllers/MainController.php`: main menu (with the remembered room, if it still exists), create room, continue, random avatar.
-- `app/Http/Controllers/GameController.php`: lobby, players, start, rounds, guesses, hints, game over, room details (`room_details()`, only display fields) and delete (`delete_room()`).
+- `app/Http/Controllers/MainController.php`: main menu (with the remembered room, if it still exists and this browser is still a player there), create room, join room, room preview, continue.
+- `app/Services/RoomPlayers.php`:
+  - the create/join validation rules shared by both forms;
+  - `make()` builds a player entry; `findByToken()`;
+  - `nameTaken()`, `avatarTaken()`, `takenAvatars()`;
+  - `nextHost()`;
+  - `listForBrowser()` / `forBrowser()`.
+- `app/Http/Controllers/GameController.php`: lobby, lobby state, kick, start, rounds, guesses, hints, game over, room details (`room_details()`, only display fields), delete (`delete_room()`, host only) and leave (`leave_room()`).
+  - `playerId($request)` is this browser's player. `isHost($request, $room)` takes the room as an argument, because inside `mutate()` you must check the fresh copy (the host may have just changed).
+  - `lobby_state()` is what the lobby polls, every `game.poll_interval_ms`; it slows down 5× while the tab is hidden. With `?since=<version>` it answers just `{unchanged: true}` when nothing changed. The lobby JS:
+    - re-renders the player list;
+    - goes to the game screen when `started`;
+    - reloads when `youAreHost` changes, to show or hide the host controls;
+    - reloads on 403/404, so the middleware sends the browser to the main menu with the message.
   - Read-only endpoints use `roomSnapshot($request)` (the copy `RoomAccess` read). Every endpoint that changes anything wraps its whole body in `RoomStore::mutate()`. Private helpers (`appendTurnLog`, `applyTurnTimeoutIfExpired`, `startTurnClockIfPaused`, `make_new_rounds`) take `array &$room` and change it directly; `shuffle_player_order()` takes and returns a players list.
   - `gameAlreadyStarted($room)` guards the endpoints: players can't be changed after Start, and the game screen and guesses are refused before it.
   - `new_round_data()` builds a round; `make_new_rounds()` advances rounds and sets `endTime` once. With `shuffleEachRound` on, it reshuffles every player's `order` (via `shuffle_player_order($avoidFirstId)`) and starts the new round at order 0. It returns `true` when it just did that, which the guess handlers send as `order_shuffled` in their `next_round` response. Only the latest round's `currentPlayerTurn` is ever read, and every log stores `playerId`, so old rounds don't break when `order` changes.
-  - `game_screen_data()` strips `ownerTokenHash`, `loadedWordsList` and unrevealed `hints` before sending data to the browser. It still sends `currentWord`; phase 3 must replace that with a masked word.
+  - `game_screen_data()` strips `loadedWordsList`, unrevealed `hints` and every player's `tokenHash` (via `RoomPlayers::listForBrowser()`) before sending data to the browser. It still sends `currentWord`; phase 3 must replace that with a masked word. The game screen endpoints don't check yet *which* player is acting (phase 3).
   - `applyTurnTimeoutIfExpired()` is the only place a timeout happens. It runs at the start of `game_screen_data()`, both guess handlers, `show_hint()` and `turn_timeout()`. It applies at most one timeout per call and does nothing before the time is up, so calling it repeatedly is safe.
   - **Any new code that passes the turn must also reset `turnStartedAt`**, or the next player inherits the old clock. **Any new action must also call `appendTurnLog()`**, or it won't show in the summary.
   - **The clock pauses between rounds and after a timeout.** `new_round_data()` and `applyTurnTimeoutIfExpired()` set `turnStartedAt` to `null`, and `startTurnClockIfPaused()` starts it in `game_screen_data()`, i.e. when the screen next loads its data: after the round popup is closed in any way (OK, outside click, Esc) or the page is reloaded. A `game_screen_data()` call that just applied a timeout leaves it paused; the screen shows the 2.5 s "Waktumu habis!" notice and reloads after it. In JS, `grabGameSessionData()` does nothing while `timeoutNoticeActive` or `roundAnsweredPopupActive` is true, so nothing restarts the clock early; `showRoundAnsweredPopup()` also stops the old round's countdown (`displayTimer(null)`), otherwise its timeout request would reload the data behind the popup.
   - `game_over_screen()` builds the summary with `buildGameSummary()`. It loads `WordsList::all()` once and calls `WordsList::wordInfo()` for each round's `desc`/`image`. If there's no `packId` (older games), it falls back to matching the word text.
 - `app/Services/WordsList.php`: loads and normalises word packs (see below).
-- `app/Services/Emoji.php`: OpenMoji avatars from `public/profile-pics-openmoji/`. In the lobby, the "Change" button opens a picker modal (`#profilePicModal`, every entry of `Emoji::all()`). The default avatar is still random (`get_random_profile_pic()`, an `emojiDeck` in the session) on page load and after each Tambah Player.
+- `app/Services/Emoji.php`: OpenMoji avatars from `public/profile-pics-openmoji/`. The create and join forms both use `game-views/partials/avatar-picker.blade.php`, an inline grid (no modal on top of the form's modal). Its JS lives in `main-menu.blade.php`: pick, "Acak" (random among the enabled options), and `setTakenAvatars()`. The default avatar is a random one from the server.
 - `app/Services/MainService.php`: helpers.
   - `returnAllLettersAsArray()` returns the guessable characters, A–Z and 0–9. Each round copies it into `availableLetters`.
   - `hintPenalty()`, `hintUnlocksAfterTurn()` and `turnTimeoutPenalty()` read config with no fallback; the defaults live only in `config/game.php`.
-- `config/game.php`: `hint_penalty` (`GAME_HINT_PENALTY`, default 5), `hint_unlocks_after_turn` (`GAME_HINT_UNLOCKS_AFTER_TURN`, default 5), `turn_timeout_penalty` (`GAME_TURN_TIMEOUT_PENALTY`, default 35), `room_idle_hours` (`GAME_ROOM_IDLE_HOURS`, default 24) and `room_cleanup_every_minutes` (`GAME_ROOM_CLEANUP_EVERY_MINUTES`, default 10).
+- `config/game.php`: `hint_penalty` (`GAME_HINT_PENALTY`, default 5), `hint_unlocks_after_turn` (`GAME_HINT_UNLOCKS_AFTER_TURN`, default 5), `turn_timeout_penalty` (`GAME_TURN_TIMEOUT_PENALTY`, default 35), `room_idle_hours` (`GAME_ROOM_IDLE_HOURS`, default 24), `room_cleanup_every_minutes` (`GAME_ROOM_CLEANUP_EVERY_MINUTES`, default 10) and `poll_interval_ms` (`GAME_POLL_INTERVAL_MS`, default 1000, at least 250).
 - Views in `resources/views/`: `layouts/main-layout.blade.php`, with header, rules and credits modals, and `@inject('mainService', …)`. Plus `game-views/{main-menu,lobby,game-screen,game-over-screen}.blade.php`. The front end is Bootstrap 5.3, jQuery 4 and SweetAlert2. Tailwind/Vite are installed but not used.
 
 ## Game rules (keep the rules modal in sync)

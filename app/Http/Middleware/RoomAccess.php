@@ -4,6 +4,7 @@ namespace App\Http\Middleware;
 
 use App\Exceptions\RoomNotFoundException;
 use App\Services\RoomCookie;
+use App\Services\RoomPlayers;
 use App\Services\RoomStore;
 use Closure;
 use Illuminate\Http\Request;
@@ -11,12 +12,14 @@ use Illuminate\Support\Facades\View;
 use Symfony\Component\HttpFoundation\Response;
 
 /**
- * Untuk semua route game/{roomCode}/...: room-nya harus ada, dan browser ini harus terdaftar di room itu
- * (token di cookie cocok). Kalau tidak, kembali ke main menu.
- * Data room yang dibaca di sini disimpan di $request->attributes 'room', untuk endpoint yang hanya membaca.
+ * Untuk semua route game/{roomCode}/...: room-nya harus ada, dan browser ini harus jadi salah satu pemainnya
+ * (token di cookie cocok dengan tokenHash salah satu pemain). Kalau tidak, kembali ke main menu.
+ * Hasilnya disimpan di $request->attributes: 'room' (data room, untuk endpoint yang hanya membaca) dan 'playerId'.
  */
 class RoomAccess
 {
+    public const NOT_A_PLAYER = 'Kamu tidak terdaftar di room ini.';
+
     public function handle(Request $request, Closure $next): Response
     {
         $code = (string) $request->route('roomCode');
@@ -30,14 +33,22 @@ class RoomAccess
             return $this->deny($request, RoomNotFoundException::MESSAGE, 404);
         }
 
-        if ($cookie === null || $cookie['code'] !== $code || !RoomStore::checkOwner($room, $cookie['token'])) {
-            return $this->deny($request, 'Kamu tidak terdaftar di room ini.', 403);
+        $playerId = ($cookie !== null && $cookie['code'] === $code) ? RoomPlayers::findByToken($room, $cookie['token']) : null;
+        if ($playerId === null) {
+            if ($cookie !== null && $cookie['code'] === $code) {
+                // Misal sudah dikeluarkan host, atau room lama dari sebelum fase 2
+                RoomCookie::forget();
+            }
+            return $this->deny($request, self::NOT_A_PLAYER, 403);
         }
 
         $request->attributes->set('room', $room);
+        $request->attributes->set('playerId', $playerId);
         View::share('currentRoom', [
             'code' => $code,
             'name' => (string) ($room['roomName'] ?? $code),
+            'playerId' => $playerId,
+            'isHost' => (string) ($room['hostPlayerId'] ?? '') === $playerId,
         ]);
 
         return $next($request);

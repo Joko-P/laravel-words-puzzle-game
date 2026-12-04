@@ -6,9 +6,9 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cookie;
 
 /**
- * Cookie yang mengingat room milik browser ini: {"code": "K7QP2M", "token": "..."}.
- * Isinya dienkripsi Laravel (EncryptCookies). Room hanya menyimpan hash dari token-nya.
- * Satu browser = satu room. Data game-nya sendiri ada di RoomStore, bukan di session.
+ * Cookie yang mengingat room tempat browser ini bergabung: {"code": "K7QP2M", "token": "..."}.
+ * Isinya dienkripsi Laravel (EncryptCookies). Room hanya menyimpan hash dari token-nya, di entry pemainnya (tokenHash).
+ * Satu browser = satu pemain di satu room. Data game-nya sendiri ada di RoomStore, bukan di session.
  */
 class RoomCookie
 {

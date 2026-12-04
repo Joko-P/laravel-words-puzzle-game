@@ -59,4 +59,19 @@ return [
 
     'room_cleanup_every_minutes' => (int) env('GAME_ROOM_CLEANUP_EVERY_MINUTES', 10),
 
+    /*
+    |--------------------------------------------------------------------------
+    | Interval Polling
+    |--------------------------------------------------------------------------
+    |
+    | Seberapa sering (milidetik) layar pemain menanyakan perubahan ke server,
+    | misal daftar pemain di lobby. Jangan terlalu kecil: `php artisan serve`
+    | di Windows hanya melayani satu request dalam satu waktu, jadi makin banyak
+    | pemain, makin banyak request yang antre. Minimal 250.
+    | Bisa diubah lewat GAME_POLL_INTERVAL_MS di .env.
+    |
+    */
+
+    'poll_interval_ms' => (int) env('GAME_POLL_INTERVAL_MS', 1000),
+
 ];

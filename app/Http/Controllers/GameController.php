@@ -3,14 +3,12 @@
 namespace App\Http\Controllers;
 
 use App\Exceptions\RoomNotFoundException;
-use App\Services\Emoji;
 use App\Services\MainService;
 use App\Services\RoomCookie;
+use App\Services\RoomPlayers;
 use App\Services\RoomStore;
 use App\Services\WordsList;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Validator;
-use Illuminate\Support\Str;
 
 /**
  * Semua data game ada di file room (RoomStore), bukan di session.
@@ -49,10 +47,26 @@ class GameController extends Controller
         return !empty($room['startTime']);
     }
 
+    // Id pemain browser ini (dari cookie, dicek middleware RoomAccess)
+    private function playerId(Request $request): string
+    {
+        return (string) $request->attributes->get('playerId');
+    }
+
+    // Pakai data room yang terbaru (misal yang di dalam mutate), karena host bisa berganti
+    private function isHost(Request $request, array $room): bool
+    {
+        return (string) ($room['hostPlayerId'] ?? '') === $this->playerId($request);
+    }
+
+    private function hostOnlyResponse()
+    {
+        return response()->json(['error' => 'Hanya host yang bisa melakukan ini.'], 403);
+    }
+
     private function playersLockedResponse()
     {
-        // Format sama dengan error validasi supaya bisa langsung ditampilkan oleh JS lobby
-        return response()->json(['error' => ['Game sudah dimulai, daftar pemain tidak bisa diubah.']], 422);
+        return response()->json(['error' => 'Game sudah dimulai, daftar pemain tidak bisa diubah.'], 422);
     }
 
     private function gameNotReadyResponse()
@@ -72,14 +86,15 @@ class GameController extends Controller
             return redirect()->route('game.game-screen', ['roomCode' => $room['code']]);
         }
 
-        $default_profile_pic = Emoji::get_random_profile_pic();
-        $words_list = WordsList::all_list();
+        $isHost = $this->isHost($request, $room);
 
         return view('game-views.lobby', [
-            'default_pic' => $default_profile_pic,
-            // Semua pilihan profile pic untuk modal "Change" di lobby
-            'emojis' => Emoji::all(),
-            'words_list' => $words_list,
+            'isHost' => $isHost,
+            // Pilihan pack hanya ditampilkan ke host
+            'words_list' => $isHost ? WordsList::all_list() : [],
+            // Link undangan: membuka main menu dengan form "Gabung Room" yang kodenya sudah terisi
+            'inviteUrl' => route('main-menu', ['join' => $room['code']]),
+            'pollIntervalMs' => max(250, (int) config('game.poll_interval_ms')),
         ]);
     }
 
@@ -89,75 +104,51 @@ class GameController extends Controller
         return $lists;
     }
 
-    public function add_new_player(Request $request)
+    /**
+     * Dipanggil berulang (polling) oleh lobby. Kalau ?since= sama dengan version room, cukup balas unchanged,
+     * supaya tiap polling tetap kecil. Daftar pemain urut sesuai urutan bergabung, tanpa hash token.
+     */
+    public function lobby_state(Request $request)
     {
-        $validator = Validator::make($request->all(), [
-            'profilePicID' => [
-                'required',
-                'string',
-                function ($attribute, $value, $fail) use ($request) {
-                    $emoji = Emoji::find($value);
-                    if (!$emoji) {
-                        $fail("Profile Pic dengan ID '$value' tidak ditemukan!");
-                    }
-                },
-            ],
-            'name' => [
-                'required',
-                'string',
-                'regex:/^[\w\- ]*$/',
-            ]
+        $room = $this->roomSnapshot($request);
+        $version = (int) ($room['version'] ?? 0);
+
+        if ((string) $request->query('since', '') === (string) $version) {
+            return response()->json(['version' => $version, 'unchanged' => true]);
+        }
+
+        $players = array_values(RoomPlayers::listForBrowser($room));
+        foreach ($players as $index => $player) {
+            $players[$index]['isYou'] = $player['id'] === $this->playerId($request);
+        }
+
+        return response()->json([
+            'version' => $version,
+            'unchanged' => false,
+            'started' => $this->gameAlreadyStarted($room),
+            'hostPlayerId' => $room['hostPlayerId'] ?? null,
+            'youAreHost' => $this->isHost($request, $room),
+            'players' => $players,
         ]);
-
-        if ($this->gameAlreadyStarted($this->roomSnapshot($request))) {
-            return $this->playersLockedResponse();
-        }
-
-        if ($validator->fails()) {
-            return response()->json($validator->errors(), 422);
-        }
-
-        return RoomStore::mutate($this->roomCode($request), function (array &$room) use ($request) {
-            // Dicek lagi di dalam lock, karena game bisa saja baru dimulai
-            if ($this->gameAlreadyStarted($room)) {
-                return $this->playersLockedResponse();
-            }
-
-            do {
-                $unique_id = (string) Str::uuid();
-            } while (isset($room['playersList'][$unique_id]));
-
-            $room['playersList'][$unique_id] = [
-                'id' => $unique_id,
-                'name' => $request->name,
-                'profilePicID' => $request->profilePicID,
-                'profilePicPath' => asset(Emoji::path($request->profilePicID)),
-                'score' => 0,
-                'order' => null,
-            ];
-            Emoji::remove_from_deck($request->profilePicID);
-
-            return response()->json(['success' => true], 200);
-        });
     }
 
-    public function fetch_players_list(Request $request)
-    {
-        $players = $this->roomSnapshot($request)['playersList'] ?? [];
-
-        return response()->json($players, 200);
-    }
-
-    public function delete_player(Request $request)
+    // Host mengeluarkan pemain lain dari lobby (sebelum game dimulai)
+    public function kick_player(Request $request)
     {
         $player_id = (string) $request->input('player_id');
 
-        return RoomStore::mutate($this->roomCode($request), function (array &$room) use ($player_id) {
+        return RoomStore::mutate($this->roomCode($request), function (array &$room) use ($request, $player_id) {
+            if (!$this->isHost($request, $room)) {
+                return $this->hostOnlyResponse();
+            }
             if ($this->gameAlreadyStarted($room)) {
                 return $this->playersLockedResponse();
             }
+            if ($player_id === $this->playerId($request)) {
+                return response()->json(['error' => 'Host tidak bisa mengeluarkan diri sendiri. Pakai "Keluar Room".'], 422);
+            }
 
-            // Player yang sudah terhapus (misal tombol × diklik dua kali) cukup diabaikan
+            // Pemain yang sudah tidak ada (misal tombol × diklik dua kali, atau dia sudah keluar sendiri) cukup diabaikan
             if ($player_id !== '' && isset($room['playersList'][$player_id])) {
                 unset($room['playersList'][$player_id]);
             }
@@ -169,6 +160,10 @@ class GameController extends Controller
     public function start_game(Request $request)
     {
         $code = $this->roomCode($request);
+
+        if (!$this->isHost($request, $this->roomSnapshot($request))) {
+            return redirect()->route('game.lobby', ['roomCode' => $code])->withErrors('Hanya host yang bisa memulai game.');
+        }
 
         if ($this->gameAlreadyStarted($this->roomSnapshot($request))) {
             // Misal form lobby di-submit ulang dari halaman cache (tombol Back browser)
@@ -218,7 +213,11 @@ class GameController extends Controller
 
         $shuffled_words = $this->words_shuffler($validated['wordsList']); // Shuffle words list
 
-        return RoomStore::mutate($code, function (array &$room) use ($code, $validated, $shuffled_words) {
+        return RoomStore::mutate($code, function (array &$room) use ($request, $code, $validated, $shuffled_words) {
+            // Dicek lagi di dalam lock, karena host bisa saja baru berganti
+            if (!$this->isHost($request, $room)) {
+                return redirect()->route('game.lobby', ['roomCode' => $code])->withErrors('Hanya host yang bisa memulai game.');
+            }
             if ($this->gameAlreadyStarted($room)) {
                 return redirect()->route('game.game-screen', ['roomCode' => $code])->withErrors('Game sudah dimulai!');
             }
@@ -361,19 +360,20 @@ class GameController extends Controller
                 $this->startTurnClockIfPaused($room);
             }
 
-            $gameOver = $room['endTime'];
-            $currentTurn = $this->getCurrentTurnNumber($room);
-            $scoreBoard = $this->getScoreLeaderboard($room);
-            $playersTurn = $this->getPlayerTurnsOrder($room);
-            $hintsData = $this->getHintsData($room);
-            $timerData = $this->getTimerData($room);
-
-            // Salinan untuk browser: tanpa hash token, daftar kalimat berikutnya, dan hint yang belum dibuka
+            // Salinan untuk browser: tanpa hash token pemain, daftar kalimat berikutnya, dan hint yang belum dibuka
             $roomForBrowser = $room;
-            unset($roomForBrowser['ownerTokenHash'], $roomForBrowser['loadedWordsList']);
+            $roomForBrowser['playersList'] = RoomPlayers::listForBrowser($room);
+            unset($roomForBrowser['loadedWordsList']);
             foreach ($roomForBrowser['roundsData'] as $roundNumber => $round) {
                 unset($roomForBrowser['roundsData'][$roundNumber]['hints']);
             }
+
+            $gameOver = $room['endTime'];
+            $currentTurn = $this->getCurrentTurnNumber($room);
+            $scoreBoard = $this->getScoreLeaderboard($roomForBrowser);
+            $playersTurn = $this->getPlayerTurnsOrder($roomForBrowser);
+            $hintsData = $this->getHintsData($room);
+            $timerData = $this->getTimerData($room);
 
             return response()->json([
                 'game_over' => $gameOver ? true : false,
@@ -859,7 +859,7 @@ class GameController extends Controller
     public function game_over_screen(Request $request)
     {
         $room = $this->roomSnapshot($request);
-        $scoreBoard = $this->getScoreLeaderboard($room);
+        $scoreBoard = $this->getScoreLeaderboard(['playersList' => RoomPlayers::listForBrowser($room)]);
 
         return view('game-views.game-over-screen', [
             'leaderBoard' => $scoreBoard,
@@ -878,16 +878,69 @@ class GameController extends Controller
             'sessionCreatedAt' => $room['sessionCreatedAt'] ?? null,
             'startTime' => $room['startTime'] ?? null,
             'endTime' => $room['endTime'] ?? null,
-            'playersList' => $room['playersList'] ?? [],
+            'playersList' => RoomPlayers::listForBrowser($room),
+            'youAreHost' => $this->isHost($request, $room),
         ]);
     }
 
+    // Hanya host. Pemain lain ikut kembali ke main menu saat layar mereka memuat data berikutnya (room tidak ditemukan).
     public function delete_room(Request $request)
     {
+        if (!$this->isHost($request, $this->roomSnapshot($request))) {
+            return $this->hostOnlyResponse();
+        }
+
         RoomStore::delete($this->roomCode($request));
         RoomCookie::forget();
 
         return response()->json(['success' => 'Room berhasil dihapus.']);
+    }
+
+    /**
+     * Keluar dari room. Browser ini melupakan room-nya (cookie dihapus), lalu:
+     * - di lobby: pemainnya dihapus dari daftar;
+     * - di tengah game: pemainnya tetap di daftar (skor dan urutan giliran masih dipakai), tapi tokenHash-nya
+     *   dihapus dan diberi leftAt, jadi tidak bisa kembali. Gilirannya belum dilewati otomatis (fase 4);
+     * - setelah game selesai: room tidak diubah, supaya ringkasannya tetap utuh.
+     * Kalau host yang keluar, host pindah ke pemain yang paling dulu bergabung. Kalau tidak ada pemain lagi, room dihapus.
+     */
+    public function leave_room(Request $request)
+    {
+        $code = $this->roomCode($request);
+        $playerId = $this->playerId($request);
+
+        $deleteRoom = RoomStore::mutate($code, function (array &$room) use ($playerId) {
+            if (!isset($room['playersList'][$playerId]) || !empty($room['endTime'])) {
+                return false;
+            }
+
+            if ($this->gameAlreadyStarted($room)) {
+                unset($room['playersList'][$playerId]['tokenHash']);
+                $room['playersList'][$playerId]['leftAt'] = now('Asia/Jakarta')->toDateTimeString();
+            } else {
+                unset($room['playersList'][$playerId]);
+            }
+
+            if ((string) ($room['hostPlayerId'] ?? '') === $playerId) {
+                $room['hostPlayerId'] = RoomPlayers::nextHost($room, $playerId);
+            }
+
+            // Tidak ada pemain yang tersisa
+            return RoomPlayers::nextHost($room, null) === null;
+        });
+
+        // Dihapus di luar mutate(), karena delete() juga mengambil lock room yang sama
+        if ($deleteRoom) {
+            RoomStore::delete($code);
+        }
+        RoomCookie::forget();
+
+        $message = 'Kamu sudah keluar dari room.';
+        if ($request->expectsJson() || $request->ajax()) {
+            return response()->json(['success' => $message]);
+        }
+
+        return redirect()->route('main-menu')->with('success', $message);
     }
 
     /**

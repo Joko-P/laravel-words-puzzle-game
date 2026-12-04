@@ -173,7 +173,11 @@
                 </div>
                 <div class="modal-footer justify-content-center">
                     <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Tutup</button>
-                    <button type="button" class="btn btn-danger" id="sessionDeleteButton">Hapus Room</button>
+                    <button type="button" class="btn btn-outline-danger" onclick="confirmLeaveRoom()">Keluar Room</button>
+                    @if (isset($currentRoom) && $currentRoom['isHost'])
+                        {{-- Hanya host. Server juga mengecek ini. --}}
+                        <button type="button" class="btn btn-danger" id="sessionDeleteButton">Hapus Room</button>
+                    @endif
                 </div>
             </div>
         </div>
@@ -303,6 +307,42 @@
             $('#gameRulesModal').modal('show');
         }
 
+        // Keluar dari room saat ini (dipakai tombol "Keluar Room" di lobby dan di modal Detail Room)
+        function confirmLeaveRoom() {
+            @if (isset($currentRoom))
+                Swal.fire({
+                    title: 'Keluar dari room?',
+                    text: @json(request()->routeIs('game.game-screen')
+                        ? 'Game sedang berjalan. Kalau keluar sekarang, kamu tidak bisa kembali ke game ini.'
+                        : 'Kamu bisa bergabung lagi dengan kode room yang sama, selama game-nya belum dimulai.'),
+                    icon: 'warning',
+                    theme: 'bootstrap-5',
+                    showCancelButton: true,
+                    confirmButtonText: 'Ya, keluar',
+                    cancelButtonText: 'Batal',
+                    customClass: {
+                        confirmButton: 'btn btn-danger',
+                        cancelButton: 'btn btn-secondary',
+                    },
+                }).then((answer) => {
+                    if (!answer.isConfirmed) {
+                        return;
+                    }
+                    $.ajax({
+                        type: "POST",
+                        url: "{{ route('game.leave', ['roomCode' => $currentRoom['code']]) }}",
+                        data: {
+                            "_token": "{{ csrf_token() }}"
+                        },
+                        complete: function() {
+                            // Berhasil atau tidak (misal room sudah dihapus), kembali ke main menu
+                            window.location.href = "{{ route('main-menu') }}";
+                        }
+                    });
+                });
+            @endif
+        }
+
         $(document).ready(function() {
             const sessionDetailsModal = $("#sessionDetailsModal");
             const sessionDetailButton = $("#sessionDetailsButton");
@@ -355,11 +395,13 @@
                                         )
                                         .append($("<div>")
                                             .addClass("col-8 p-1 d-flex flex-column align-items-start justify-content-center")
-                                            .html(`
-                                                <p class="m-0 fw-bold" style="font-size: 1.25rem;">${playerData.name}</p>
-                                                <p class="m-0" style="font-size: 0.875rem;">Urutan : <span class="fw-bold">${playerData.order + 1}</span></p>
-                                                <p class="m-0" style="font-size: 0.875rem;">Skor : <span class="fw-bold">${playerData.score}</span></p>
-                                            `)
+                                            .append(
+                                                $("<p>").addClass("m-0 fw-bold").css("font-size", "1.25rem").text(
+                                                    playerData.name + (playerData.isHost ? ' (Host)' : '') + (playerData.leftAt ? ' (keluar)' : '')
+                                                ),
+                                                $("<p>").addClass("m-0").css("font-size", "0.875rem").append("Urutan : ", $("<span>").addClass("fw-bold").text(playerData.order === null ? '-' : playerData.order + 1)),
+                                                $("<p>").addClass("m-0").css("font-size", "0.875rem").append("Skor : ", $("<span>").addClass("fw-bold").text(playerData.score))
+                                            )
                                         )
                                     )
                                 );
