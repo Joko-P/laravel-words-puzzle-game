@@ -19,6 +19,12 @@ use Illuminate\Http\Request;
  */
 class GameController extends Controller
 {
+    // Jeda yang diatur server (lihat startBreak), dalam milidetik
+    private const START_BREAK_MS = 3000;   // "Bersiap!" saat game dimulai, supaya semua layar sempat pindah dari lobby
+    private const ROUND_BREAK_MS = 4000;   // popup kalimat yang benar setelah ronde selesai
+    private const TIMEOUT_BREAK_MS = 2500; // pemberitahuan waktu giliran habis
+    private const EVENTS_KEPT = 30;        // event terakhir yang disimpan di room (lihat addEvent)
+
     protected $mainService;
 
     public function __construct(MainService $mainService)
@@ -235,6 +241,15 @@ class GameController extends Controller
             $room['shuffleEachRound'] = (bool) ($validated['acakUrutan'] ?? false);
             $room['startTime'] = now('Asia/Jakarta')->toDateTimeString();
 
+            // Ronde 1 langsung dibuat, dengan jeda "Bersiap!" sampai semua layar pindah dari lobby (polling)
+            $this->make_new_rounds($room);
+            $first = $this->currentTurnPlayer($room);
+            $this->startBreak($room, 'game_start', self::START_BREAK_MS, [
+                'roundNumber' => 1,
+                'nextPlayerId' => $first['id'] ?? null,
+                'nextPlayerName' => $first['name'] ?? null,
+            ]);
+
             return redirect()->route('game.game-screen', ['roomCode' => $code]);
         });
     }
@@ -340,52 +355,265 @@ class GameController extends Controller
             return redirect()->route('game.lobby', ['roomCode' => $this->roomCode($request)]);
         }
 
-        return view('game-views.game-screen');
+        return view('game-views.game-screen', [
+            'pollIntervalMs' => max(250, (int) config('game.poll_interval_ms')),
+        ]);
     }
 
+    /**
+     * Dipanggil berulang (polling) oleh game screen semua pemain.
+     * - ?since=<version>: kalau room tidak berubah dan tidak ada yang perlu diproses (misal waktu giliran habis),
+     *   cukup balas unchanged tanpa mengunci room secara exclusive.
+     * - ?event=<id>: event (aksi pemain lain) setelah id itu ikut dikirim, supaya tiap layar menampilkannya sekali.
+     * Waktu giliran yang habis diproses di sini, oleh polling siapa pun, jadi tetap jalan walaupun layar
+     * pemain yang sedang giliran tertutup.
+     */
     public function game_screen_data(Request $request)
     {
-        return RoomStore::mutate($this->roomCode($request), function (array &$room) {
+        $snapshot = $this->roomSnapshot($request);
+        $since = $request->query('since');
+        $sinceEvent = $request->query('event');
+        $sinceEvent = is_numeric($sinceEvent) ? (int) $sinceEvent : null;
+
+        if ($since !== null && (string) $since === (string) ($snapshot['version'] ?? '') && !$this->needsUpdate($snapshot)) {
+            return response()->json(['version' => (int) $snapshot['version'], 'unchanged' => true]);
+        }
+
+        return RoomStore::mutate($this->roomCode($request), function (array &$room) use ($request, $sinceEvent) {
             if (!$this->gameAlreadyStarted($room)) {
                 return $this->gameNotReadyResponse();
             }
 
-            // Waktu giliran yang sudah habis juga diproses di sini, misal setelah halaman ditutup lalu dibuka lagi
-            $timeout = $this->applyTurnTimeoutIfExpired($room);
+            $before = $room;
+            $this->applyTurnTimeoutIfExpired($room);
             $this->make_new_rounds($room);
-            // Layar sedang menampilkan giliran ini, jadi jam yang berhenti mulai jalan sekarang. Ini terjadi setelah
-            // popup ronde ditutup dengan cara apa pun (OK, klik di luar, Esc) atau halaman di-reload.
-            // Kalau barusan ada timeout, jamnya tetap berhenti sampai pemberitahuan "Waktumu habis!" tertutup.
-            if (!$timeout) {
-                $this->startTurnClockIfPaused($room);
-            }
+            // Hanya untuk room yang dimulai sebelum ada jeda dari server (jam giliran null tanpa jeda)
+            $this->startTurnClockIfPaused($room);
 
-            // Salinan untuk browser: tanpa hash token pemain, daftar kalimat berikutnya, dan hint yang belum dibuka
-            $roomForBrowser = $room;
-            $roomForBrowser['playersList'] = RoomPlayers::listForBrowser($room);
-            unset($roomForBrowser['loadedWordsList']);
-            foreach ($roomForBrowser['roundsData'] as $roundNumber => $round) {
-                unset($roomForBrowser['roundsData'][$roundNumber]['hints']);
-            }
+            // mutate() menaikkan version setelah callback ini selesai, jadi version yang dikirim dihitung di sini
+            $version = (int) ($room['version'] ?? 0) + ($room !== $before ? 1 : 0);
 
-            $gameOver = $room['endTime'];
-            $currentTurn = $this->getCurrentTurnNumber($room);
-            $scoreBoard = $this->getScoreLeaderboard($roomForBrowser);
-            $playersTurn = $this->getPlayerTurnsOrder($roomForBrowser);
-            $hintsData = $this->getHintsData($room);
-            $timerData = $this->getTimerData($room);
-
-            return response()->json([
-                'game_over' => $gameOver ? true : false,
-                'game_session_data' => $roomForBrowser,
-                'current_turn' => $currentTurn,
-                'leaderboard' => $scoreBoard,
-                'players_turn' => $playersTurn,
-                'hints' => $hintsData,
-                'timer' => $timerData,
-                'timeout' => $timeout, // diisi kalau barusan ada giliran yang waktunya habis
-            ]);
+            return response()->json($this->screenState($request, $room, $version, $sinceEvent));
         });
+    }
+
+    // Apakah polling harus lewat mutate() walaupun version-nya sama (ada yang perlu diproses server)
+    private function needsUpdate(array $room): bool
+    {
+        if (!$this->gameAlreadyStarted($room) || !empty($room['endTime'])) {
+            return false;
+        }
+        if (empty($room['roundsData'])) {
+            return true;
+        }
+
+        $round = end($room['roundsData']);
+
+        return $this->timeoutDue($room) || (!$round['isAnswered'] && !isset($round['turnStartedAt']));
+    }
+
+    /**
+     * Data game screen untuk browser ini. Tidak berisi jawaban ronde yang sedang berjalan (diganti maskedWord),
+     * daftar kalimat berikutnya, hint yang belum dibuka, maupun hash token pemain.
+     */
+    private function screenState(Request $request, array $room, int $version, ?int $sinceEvent): array
+    {
+        $roomForBrowser = $room;
+        $roomForBrowser['playersList'] = RoomPlayers::listForBrowser($room);
+        unset($roomForBrowser['loadedWordsList'], $roomForBrowser['events'], $roomForBrowser['eventSeq'], $roomForBrowser['break']);
+        foreach ($roomForBrowser['roundsData'] as $roundNumber => $round) {
+            unset($roomForBrowser['roundsData'][$roundNumber]['hints']);
+            if (empty($round['isAnswered'])) {
+                $roomForBrowser['roundsData'][$roundNumber]['currentWord'] = $this->maskedWord($round);
+                unset($roomForBrowser['roundsData'][$roundNumber]['wordId'], $roomForBrowser['roundsData'][$roundNumber]['packId']);
+            }
+        }
+
+        $me = $this->playerId($request);
+        $current = $this->currentTurnPlayer($room);
+        $latestRound = end($room['roundsData']);
+        $break = $this->activeBreak($room);
+        $isMyTurn = empty($room['endTime']) && $break === null && $latestRound && !$latestRound['isAnswered']
+            && $current !== null && $current['id'] === $me;
+
+        return [
+            'version' => $version,
+            'unchanged' => false,
+            'you' => $me,
+            'is_my_turn' => $isMyTurn,
+            'current_player_id' => $current['id'] ?? null,
+            'current_player_name' => $current['name'] ?? '',
+            'game_over' => !empty($room['endTime']),
+            'game_session_data' => $roomForBrowser,
+            'current_turn' => $this->getCurrentTurnNumber($room),
+            'leaderboard' => $this->getScoreLeaderboard($roomForBrowser),
+            'players_turn' => $this->getPlayerTurnsOrder($roomForBrowser),
+            'hints' => $this->getHintsData($room),
+            'timer' => $this->getTimerData($room),
+            'break' => $break,
+            // Saat halaman baru dibuka ($sinceEvent null), event lama tidak dikirim, supaya tidak tampil ulang
+            'events' => $sinceEvent === null ? [] : array_values(array_filter($room['events'] ?? [], fn ($event) => (int) $event['id'] > $sinceEvent)),
+            'last_event_id' => (int) ($room['eventSeq'] ?? 0),
+        ];
+    }
+
+    // Kalimat dengan huruf yang belum ditebak diganti "_" (spasi tetap), misal "B_D_ _A__"
+    private function maskedWord(array $round): string
+    {
+        $guessed = $round['guessedLetters'] ?? [];
+        $masked = '';
+        foreach (str_split((string) ($round['currentWord'] ?? '')) as $char) {
+            $masked .= ($char === ' ' || in_array($char, $guessed, true)) ? $char : '_';
+        }
+
+        return $masked;
+    }
+
+    private function nowMs(): int
+    {
+        return now()->getTimestampMs();
+    }
+
+    // Pemain yang sedang giliran di ronde terakhir. Strict, karena null == 0 bernilai true di PHP.
+    private function currentTurnPlayer(array $room): ?array
+    {
+        $round = empty($room['roundsData']) ? false : end($room['roundsData']);
+        if (!$round) {
+            return null;
+        }
+
+        $turn = (int) $round['currentPlayerTurn'];
+        foreach ($room['playersList'] ?? [] as $player) {
+            if ($player['order'] !== null && (int) $player['order'] === $turn) {
+                return $player;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * order pemain berikutnya setelah $fromOrder (berputar), melewati pemain yang sudah keluar dari game (leftAt).
+     * $fromOrder = -1 berarti mulai dari order 0. Kalau semua pemain sudah keluar, tetap pemain berikutnya.
+     */
+    private function nextTurnOrder(array $room, int $fromOrder): int
+    {
+        $count = count($room['playersList'] ?? []);
+        if ($count === 0) {
+            return 0;
+        }
+
+        $byOrder = [];
+        foreach ($room['playersList'] as $player) {
+            if ($player['order'] !== null) {
+                $byOrder[(int) $player['order']] = $player;
+            }
+        }
+
+        for ($step = 1; $step <= $count; $step++) {
+            $order = ($fromOrder + $step) % $count;
+            if (isset($byOrder[$order]) && empty($byOrder[$order]['leftAt'])) {
+                return $order;
+            }
+        }
+
+        return ($fromOrder + 1) % $count;
+    }
+
+    /**
+     * Pindahkan giliran ke pemain berikutnya di ronde terakhir. Jam giliran berikutnya mulai $startAtMs
+     * (default: sekarang). Semua kode yang memindahkan giliran harus lewat sini, supaya jamnya ikut di-reset.
+     */
+    private function passTurn(array &$room, ?int $startAtMs = null): void
+    {
+        $round = end($room['roundsData']);
+        $roundNumber = (int) $round['roundNumber'];
+
+        $room['roundsData'][$roundNumber]['currentPlayerTurn'] = $this->nextTurnOrder($room, (int) $round['currentPlayerTurn']);
+        $room['roundsData'][$roundNumber]['turnCount'] = (int) $round['turnCount'] + 1;
+        $room['roundsData'][$roundNumber]['turnStartedAt'] = $startAtMs ?? $this->nowMs();
+    }
+
+    /**
+     * Catat event untuk ditampilkan di layar semua pemain (polling mengirim event yang id-nya lebih besar
+     * dari yang terakhir dilihat layar itu). Hanya EVENTS_KEPT event terakhir yang disimpan.
+     */
+    private function addEvent(array &$room, string $type, array $data): int
+    {
+        $id = (int) ($room['eventSeq'] ?? 0) + 1;
+        $room['eventSeq'] = $id;
+        $room['events'][] = ['id' => $id, 'type' => $type, 'at' => $this->nowMs()] + $data;
+        $room['events'] = array_values(array_slice($room['events'], -self::EVENTS_KEPT));
+
+        return $id;
+    }
+
+    /**
+     * Jeda yang diatur server (awal game, setelah ronde selesai, setelah waktu habis): semua layar menampilkan
+     * popup yang sama selama sisa jedanya, semua aksi ditolak, dan jam giliran berikutnya baru mulai saat jeda
+     * selesai (turnStartedAt = akhir jeda). Jadi tidak tergantung kapan masing-masing layar menutup popup.
+     */
+    private function startBreak(array &$room, string $type, int $durationMs, array $data): void
+    {
+        $eventId = $this->addEvent($room, $type, $data);
+        $until = $this->nowMs() + $durationMs;
+        $room['break'] = ['eventId' => $eventId, 'type' => $type, 'until' => $until, 'durationMs' => $durationMs] + $data;
+
+        $round = end($room['roundsData']);
+        if ($round && !$round['isAnswered']) {
+            $room['roundsData'][(int) $round['roundNumber']]['turnStartedAt'] = $until;
+        }
+    }
+
+    // Jeda yang sedang berjalan (dengan sisa waktunya), atau null
+    private function activeBreak(array $room): ?array
+    {
+        $break = $room['break'] ?? null;
+        if (!is_array($break)) {
+            return null;
+        }
+
+        $remaining = (int) $break['until'] - $this->nowMs();
+        if ($remaining <= 0) {
+            return null;
+        }
+
+        unset($break['until']);
+        $break['remainingMs'] = $remaining;
+
+        return $break;
+    }
+
+    /**
+     * Dicek sebelum aksi pemain (tebak huruf / kalimat, buka hint). Null kalau boleh, atau response penolakan.
+     * Hanya pemain yang sedang giliran yang boleh beraksi, dan tidak selama jeda.
+     */
+    private function actionRefusal(Request $request, array $room)
+    {
+        if (!$this->gameAlreadyStarted($room) || empty($room['roundsData'])) {
+            return $this->gameNotReadyResponse();
+        }
+        if (!empty($room['endTime'])) {
+            return response()->json(['error' => 'Game sudah selesai.'], 409);
+        }
+
+        $round = end($room['roundsData']);
+        if ($round['isAnswered']) {
+            return response()->json(['error' => 'Ronde ini sudah selesai.'], 409);
+        }
+        if ($this->activeBreak($room) !== null) {
+            return response()->json(['error' => 'Tunggu sebentar, giliran berikutnya belum dimulai.'], 409);
+        }
+
+        $current = $this->currentTurnPlayer($room);
+        if ($current === null) {
+            return $this->gameNotReadyResponse();
+        }
+        if ($current['id'] !== $this->playerId($request)) {
+            return response()->json(['error' => "Sekarang giliran {$current['name']}, bukan giliranmu."], 403);
+        }
+
+        return null;
     }
 
     private function getHintsData($room): array
@@ -404,6 +632,7 @@ class GameController extends Controller
             'unlocks_after_turn' => $unlocksAfterTurn,
             'locked' => $locked,
             'used_this_turn' => $usedThisTurn,
+            // Aturan hint-nya saja; giliran siapa dicek terpisah (is_my_turn)
             'can_reveal' => !$latestRound['isAnswered'] && !$locked && !$usedThisTurn && $revealed < count($hints),
         ];
     }
@@ -433,12 +662,15 @@ class GameController extends Controller
     {
         $limit = $this->turnTimeLimit($room);
         $latestRound = end($room['roundsData']);
+        $nowMs = $this->nowMs();
+        // turnStartedAt di masa depan = masih jeda, jamnya belum jalan
         $running = $limit > 0
             && empty($room['endTime'])
             && !$latestRound['isAnswered']
-            && isset($latestRound['turnStartedAt']);
+            && isset($latestRound['turnStartedAt'])
+            && $nowMs >= (int) $latestRound['turnStartedAt'];
 
-        $elapsedMs = $running ? now()->getTimestampMs() - (int) $latestRound['turnStartedAt'] : 0;
+        $elapsedMs = $running ? $nowMs - (int) $latestRound['turnStartedAt'] : 0;
 
         return [
             'limit_seconds' => $limit,
@@ -449,50 +681,62 @@ class GameController extends Controller
         ];
     }
 
-    /**
-     * Kalau waktu giliran sudah habis: kurangi skor pemain yang sedang giliran, catat di timeoutLog,
-     * lalu pindahkan giliran dengan jam yang berhenti dulu (turnStartedAt = null). Jam giliran berikutnya
-     * baru mulai setelah pemberitahuan "Waktumu habis!" tertutup dan layar memuat data lagi.
-     * Paling banyak 1 giliran per panggilan, dan tidak melakukan apa-apa kalau waktunya belum habis
-     * atau jamnya sedang berhenti, jadi aman dipanggil berulang.
-     * Mengembalikan info timeout, atau null kalau tidak ada yang berubah.
-     */
-    private function applyTurnTimeoutIfExpired(array &$room): ?array
+    // Apakah waktu giliran yang sedang berjalan sudah habis (belum diproses)
+    private function timeoutDue(array $room): bool
     {
         $limit = $this->turnTimeLimit($room);
         if ($limit <= 0 || empty($room['startTime']) || !empty($room['endTime']) || empty($room['roundsData'])) {
-            return null;
+            return false;
         }
 
         $round = end($room['roundsData']);
         if ($round['isAnswered'] || !isset($round['turnStartedAt'])) {
-            return null;
+            return false;
         }
-        if (now()->getTimestampMs() - (int) $round['turnStartedAt'] < $limit * 1000) {
+
+        return $this->nowMs() - (int) $round['turnStartedAt'] >= $limit * 1000;
+    }
+
+    /**
+     * Kalau waktu giliran sudah habis: kurangi skor pemain yang sedang giliran, catat di timeoutLog dan turnLog,
+     * pindahkan giliran, lalu mulai jeda TIMEOUT_BREAK_MS (pemberitahuan "Waktu habis" di semua layar).
+     * Jam giliran berikutnya mulai saat jeda selesai. Paling banyak 1 giliran per panggilan, dan tidak melakukan
+     * apa-apa kalau waktunya belum habis (termasuk selama jeda), jadi aman dipanggil berulang.
+     * Mengembalikan info timeout, atau null kalau tidak ada yang berubah.
+     */
+    private function applyTurnTimeoutIfExpired(array &$room): ?array
+    {
+        if (!$this->timeoutDue($room)) {
             return null;
         }
 
-        $playersList = collect(array_values($room['playersList']));
-        $currentPlayerTurn = (int) $round['currentPlayerTurn'];
-        $currentPlayer = $playersList->first(fn ($player) => $player['order'] !== null && (int) $player['order'] === $currentPlayerTurn);
-        if (empty($currentPlayer)) {
+        $round = end($room['roundsData']);
+        $currentPlayer = $this->currentTurnPlayer($room);
+        if ($currentPlayer === null) {
             return null;
         }
 
-        $nextPlayerTurn = (($playersList->count() - 1) <= $currentPlayerTurn) ? 0 : ($currentPlayerTurn + 1);
         $penalty = $this->mainService->turnTimeoutPenalty();
         $roundNumber = (int) $round['roundNumber'];
+        $turn = (int) $round['turnCount'];
 
         $room['playersList'][$currentPlayer['id']]['score'] = $currentPlayer['score'] - $penalty;
-        $room['roundsData'][$roundNumber]['currentPlayerTurn'] = $nextPlayerTurn;
-        $room['roundsData'][$roundNumber]['turnCount'] = (int) $round['turnCount'] + 1;
-        $room['roundsData'][$roundNumber]['turnStartedAt'] = null; // berhenti dulu selama pemberitahuan waktu habis tampil
         $room['roundsData'][$roundNumber]['timeoutLog'][] = [
-            'turn' => (int) $round['turnCount'],
+            'turn' => $turn,
             'playerId' => $currentPlayer['id'],
             'penalty' => $penalty,
         ];
-        $this->appendTurnLog($room, $roundNumber, 'timeout', $currentPlayer['id'], (int) $round['turnCount'], null, null, -$penalty);
+        $this->appendTurnLog($room, $roundNumber, 'timeout', $currentPlayer['id'], $turn, null, null, -$penalty);
+        $this->passTurn($room);
+
+        $next = $this->currentTurnPlayer($room);
+        $this->startBreak($room, 'timeout', self::TIMEOUT_BREAK_MS, [
+            'playerId' => $currentPlayer['id'],
+            'playerName' => $currentPlayer['name'],
+            'points' => -$penalty,
+            'nextPlayerId' => $next['id'] ?? null,
+            'nextPlayerName' => $next['name'] ?? null,
+        ]);
 
         return [
             'player_name' => $currentPlayer['name'],
@@ -500,7 +744,7 @@ class GameController extends Controller
         ];
     }
 
-    // Jalankan jam giliran yang sedang berhenti (turnStartedAt = null): ronde baru, atau giliran setelah timeout
+    // Hanya untuk room lama: jalankan jam giliran yang berhenti (turnStartedAt = null) tanpa jeda dari server
     private function startTurnClockIfPaused(array &$room): void
     {
         if (empty($room['startTime']) || !empty($room['endTime']) || empty($room['roundsData'])) {
@@ -512,42 +756,21 @@ class GameController extends Controller
             return;
         }
 
-        $room['roundsData'][(int) $round['roundNumber']]['turnStartedAt'] = now()->getTimestampMs();
-    }
-
-    // Dipanggil oleh timer di game screen saat waktunya habis. Server tetap mengecek sendiri apakah benar sudah habis.
-    public function turn_timeout(Request $request)
-    {
-        return RoomStore::mutate($this->roomCode($request), function (array &$room) {
-            if (!$this->gameAlreadyStarted($room)) {
-                return $this->gameNotReadyResponse();
-            }
-
-            $timeout = $this->applyTurnTimeoutIfExpired($room);
-            if ($timeout) {
-                return response()->json(['state' => 'timeout'] + $timeout, 200);
-            }
-
-            return response()->json(['state' => 'running'], 200);
-        });
+        $room['roundsData'][(int) $round['roundNumber']]['turnStartedAt'] = $this->nowMs();
     }
 
     public function show_hint(Request $request)
     {
-        return RoomStore::mutate($this->roomCode($request), function (array &$room) {
+        return RoomStore::mutate($this->roomCode($request), function (array &$room) use ($request) {
             if ($timeout = $this->applyTurnTimeoutIfExpired($room)) {
                 return response()->json(['state' => 'timeout'] + $timeout, 200);
             }
-
-            if (!$this->gameAlreadyStarted($room) || empty($room['roundsData'])) {
-                return $this->gameNotReadyResponse();
+            if ($refusal = $this->actionRefusal($request, $room)) {
+                return $refusal;
             }
 
             $currentRound = end($room['roundsData']);
             $currentRoundNum = (int) $currentRound['roundNumber'];
-            if ($currentRound['isAnswered'] || !empty($room['endTime'])) {
-                return response()->json(['error' => 'Ronde ini sudah selesai.'], 409);
-            }
 
             if ($this->hintsLocked($currentRound)) {
                 return response()->json([
@@ -565,22 +788,27 @@ class GameController extends Controller
                 return response()->json(['error' => 'Tidak ada hint lagi untuk kalimat ini.'], 422);
             }
 
-            $playersList = collect(array_values($room['playersList']));
-            $currentPlayer = $playersList->firstWhere('order', $currentRound['currentPlayerTurn']);
-            if (empty($currentPlayer)) {
-                return $this->gameNotReadyResponse();
-            }
+            $currentPlayer = $this->currentTurnPlayer($room);
+            $turn = (int) ($currentRound['turnCount'] ?? 1);
 
             // Hint tidak menghabiskan giliran, hanya mengurangi skor pemain yang sedang giliran
             $penalty = $this->mainService->hintPenalty();
             $room['roundsData'][$currentRoundNum]['hintsRevealed'] = $revealed + 1;
             $room['roundsData'][$currentRoundNum]['hintLog'][] = [
-                'turn' => (int) ($currentRound['turnCount'] ?? 1),
+                'turn' => $turn,
                 'playerId' => $currentPlayer['id'],
                 'penalty' => $penalty,
             ];
             $room['playersList'][$currentPlayer['id']]['score'] = $currentPlayer['score'] - $penalty;
-            $this->appendTurnLog($room, $currentRoundNum, 'hint', $currentPlayer['id'], (int) ($currentRound['turnCount'] ?? 1), $hints[$revealed], null, -$penalty);
+            $this->appendTurnLog($room, $currentRoundNum, 'hint', $currentPlayer['id'], $turn, $hints[$revealed], null, -$penalty);
+            $this->addEvent($room, 'hint', [
+                'playerId' => $currentPlayer['id'],
+                'playerName' => $currentPlayer['name'],
+                'value' => $hints[$revealed],
+                'hintNumber' => $revealed + 1,
+                'hintsTotal' => count($hints),
+                'points' => -$penalty,
+            ]);
 
             return response()->json([
                 'state' => 'hint_revealed',
@@ -638,8 +866,8 @@ class GameController extends Controller
 
     /**
      * Buat ronde berikutnya kalau ronde sekarang sudah terjawab (atau ronde pertama kalau belum ada).
-     * Mengembalikan true kalau barusan urutan pemain diacak untuk ronde baru (pengaturan "Acak Urutan Tiap Ronde"),
-     * supaya layar bisa menampilkan pemberitahuannya.
+     * Ronde baru dibuat dengan jam berhenti (turnStartedAt null); yang memanggil memulai jedanya (startBreak).
+     * Mengembalikan true kalau barusan urutan pemain diacak untuk ronde baru (pengaturan "Acak Urutan Tiap Ronde").
      */
     private function make_new_rounds(array &$room): bool
     {
@@ -647,7 +875,7 @@ class GameController extends Controller
 
         if (empty($room['roundsData'])) {
             // No rounds started, initialize first round and first turn
-            $room['roundsData'][1] = $this->new_round_data(1, $room['loadedWordsList'][0], 0);
+            $room['roundsData'][1] = $this->new_round_data(1, $room['loadedWordsList'][0], $this->nextTurnOrder($room, -1));
         } else {
             // Round has started
             $currentRound = end($room['roundsData']);
@@ -663,15 +891,14 @@ class GameController extends Controller
                 $shuffleEachRound = (bool) ($room['shuffleEachRound'] ?? false);
 
                 if ($shuffleEachRound) {
-                    // Urutan diacak ulang dan ronde baru selalu mulai dari order 0. Karena semua ronde di mode ini
-                    // mulai dari order 0, pemain dengan order 0 sekarang = pemain pertama ronde sebelumnya.
+                    // Urutan diacak ulang dan ronde baru mulai dari order 0 (atau pemain berikutnya kalau dia sudah keluar).
+                    // Pemain dengan order 0 sekarang = pemain pertama ronde sebelumnya, dan dia tidak boleh jalan pertama lagi.
                     // Log giliran menyimpan playerId (bukan order), jadi ronde lama tidak terpengaruh.
                     $previousFirst = collect($room['playersList'])->first(fn ($player) => $player['order'] !== null && (int) $player['order'] === 0);
                     $room['playersList'] = $this->shuffle_player_order($room['playersList'], $previousFirst['id'] ?? null);
-                    $nextPlayerTurn = 0;
+                    $nextPlayerTurn = $this->nextTurnOrder($room, -1);
                 } else {
-                    $currentPlayerTurn = (int)($currentRound['currentPlayerTurn']);
-                    $nextPlayerTurn = (((count($room['playersList']) - 1) == $currentPlayerTurn) ? 0 : ($currentPlayerTurn + 1));
+                    $nextPlayerTurn = $this->nextTurnOrder($room, (int) $currentRound['currentPlayerTurn']);
                 }
 
                 $room['roundsData'][$currentRoundNumber + 1] = $this->new_round_data(
@@ -688,6 +915,36 @@ class GameController extends Controller
         return false;
     }
 
+    /**
+     * Ronde terakhir baru saja terjawab oleh $player: tandai selesai, buat ronde berikutnya (atau akhiri game),
+     * lalu mulai jeda ROUND_BREAK_MS dengan popup kalimat yang benar di semua layar.
+     */
+    private function finishRound(array &$room, array $player, string $how, string $value, int $points): void
+    {
+        $round = end($room['roundsData']);
+        $roundNumber = (int) $round['roundNumber'];
+        $room['roundsData'][$roundNumber]['isAnswered'] = true;
+        $room['roundsData'][$roundNumber]['roundWinner'] = $player['id'];
+
+        $orderShuffled = $this->make_new_rounds($room);
+        $gameOver = !empty($room['endTime']);
+        $next = $gameOver ? null : $this->currentTurnPlayer($room);
+
+        $this->startBreak($room, 'round_end', self::ROUND_BREAK_MS, [
+            'playerId' => $player['id'],
+            'playerName' => $player['name'],
+            'how' => $how, // letter | sentence
+            'value' => $value,
+            'points' => $points,
+            'answer' => trim(strtoupper((string) $round['currentWord'])),
+            'roundNumber' => $roundNumber,
+            'orderShuffled' => $orderShuffled, // tidak pernah true di ronde terakhir
+            'lastRound' => $gameOver,
+            'nextPlayerId' => $next['id'] ?? null,
+            'nextPlayerName' => $next['name'] ?? null,
+        ]);
+    }
+
     public function guess_the_sentence(Request $request)
     {
         $sentence = $request->input('sentence', null);
@@ -696,73 +953,52 @@ class GameController extends Controller
         $sentenceForLog = strtoupper(preg_replace('/\s+/', ' ', trim($sentence)));
         $sentence = trim(strtoupper(str_replace(' ','',$sentence)));
 
-        return RoomStore::mutate($this->roomCode($request), function (array &$room) use ($sentence, $sentenceForLog) {
+        return RoomStore::mutate($this->roomCode($request), function (array &$room) use ($request, $sentence, $sentenceForLog) {
             // Tebakan yang masuk setelah waktu giliran habis ditolak, giliran langsung dipindah
             if ($timeout = $this->applyTurnTimeoutIfExpired($room)) {
                 return response()->json(['state' => 'timeout'] + $timeout, 200);
             }
-
+            if ($refusal = $this->actionRefusal($request, $room)) {
+                return $refusal;
+            }
             // Cek string kosong secara eksplisit: "0" bernilai false di PHP, jadi `if ($sentence)` akan melewatinya
-            if ($sentence !== '') {
-                if (!$this->gameAlreadyStarted($room) || empty($room['roundsData'])) {
-                    return $this->gameNotReadyResponse();
-                }
-                $currentRound = end($room['roundsData']);
-                $currentRoundNum = (int) $currentRound['roundNumber'];
-
-                $guessedLetters = $currentRound['guessedLetters'];
-                $currentPlayerTurn = $currentRound['currentPlayerTurn'];
-                $isAnswered = $currentRound['isAnswered'];
-                $playersList = collect(array_values($room['playersList']));
-                $playersCount = count($playersList);
-                $nextPlayerTurn = ((($playersCount - 1) == $currentPlayerTurn) ? 0 : ($currentPlayerTurn + 1));
-                $currentPlayer = $playersList->firstWhere('order', $currentPlayerTurn);
-                if (empty($currentPlayer)) {
-                    return $this->gameNotReadyResponse();
-                }
-                $currentPlayerScore = $currentPlayer['score'];
-                $turnCount = $currentRound['turnCount'];
-                $currentWord = trim(strtoupper(str_replace(' ','',$currentRound['currentWord'])));
-
-                $remainingLetters = $currentWord;
-                foreach ($guessedLetters as $letter) {
-                    $remainingLetters = str_replace($letter, '', $remainingLetters);
-                }
-                $remainingLettersCount = strlen($remainingLetters);
-
-                if (!$isAnswered) {
-                    if ($sentence === $currentWord) {
-                        $score = 100 + ($remainingLettersCount * 20);
-                    } else {
-                        $score = $remainingLettersCount * -20;
-                    }
-
-                    $room['playersList'][$currentPlayer['id']]['score'] = $currentPlayerScore + $score;
-                    $this->appendTurnLog($room, $currentRoundNum, 'sentence', $currentPlayer['id'], (int) $turnCount, $sentenceForLog, $sentence === $currentWord, (int) $score);
-
-                    if ($sentence === $currentWord) {
-                        $room['roundsData'][$currentRoundNum]['isAnswered'] = true;
-                        $room['roundsData'][$currentRoundNum]['roundWinner'] = $currentPlayer['id'];
-
-                        $orderShuffled = $this->make_new_rounds($room);
-
-                        return response()->json([
-                            'state' => 'next_round',
-                            'sentence' => '"' . trim(strtoupper($currentRound['currentWord'])) . '"',
-                            'order_shuffled' => $orderShuffled, // false di ronde terakhir, karena tidak ada ronde baru
-                        ], 200);
-                    } else {
-                        $room['roundsData'][$currentRoundNum]['currentPlayerTurn'] = $nextPlayerTurn;
-                        $room['roundsData'][$currentRoundNum]['turnCount'] = $turnCount + 1;
-                        $room['roundsData'][$currentRoundNum]['turnStartedAt'] = now()->getTimestampMs();
-                    }
-                }
+            if ($sentence === '') {
+                return response()->json(['error' => 'Tebakan kalimatnya masih kosong.'], 422);
             }
 
-            return response()->json([
-                'state' => 'next_turn',
-                'sentence' => $sentence
-            ], 200);
+            $currentRound = end($room['roundsData']);
+            $currentRoundNum = (int) $currentRound['roundNumber'];
+            $currentPlayer = $this->currentTurnPlayer($room);
+            $turnCount = (int) $currentRound['turnCount'];
+            $currentWord = trim(strtoupper(str_replace(' ','',$currentRound['currentWord'])));
+
+            $remainingLetters = $currentWord;
+            foreach ($currentRound['guessedLetters'] as $letter) {
+                $remainingLetters = str_replace($letter, '', $remainingLetters);
+            }
+            $remainingLettersCount = strlen($remainingLetters);
+
+            $correct = $sentence === $currentWord;
+            $score = $correct ? 100 + ($remainingLettersCount * 20) : $remainingLettersCount * -20;
+
+            $room['playersList'][$currentPlayer['id']]['score'] = $currentPlayer['score'] + $score;
+            $this->appendTurnLog($room, $currentRoundNum, 'sentence', $currentPlayer['id'], $turnCount, $sentenceForLog, $correct, (int) $score);
+
+            if ($correct) {
+                $this->finishRound($room, $currentPlayer, 'sentence', $sentenceForLog, (int) $score);
+                return response()->json(['state' => 'next_round'], 200);
+            }
+
+            $this->passTurn($room);
+            $this->addEvent($room, 'sentence', [
+                'playerId' => $currentPlayer['id'],
+                'playerName' => $currentPlayer['name'],
+                'value' => $sentenceForLog,
+                'correct' => false,
+                'points' => (int) $score,
+            ]);
+
+            return response()->json(['state' => 'next_turn'], 200);
         });
     }
 
@@ -771,88 +1007,63 @@ class GameController extends Controller
         $letter = $request->input('letter', null);
         $letter = is_string($letter) ? trim(strtoupper($letter)) : '';
 
-        return RoomStore::mutate($this->roomCode($request), function (array &$room) use ($letter) {
+        return RoomStore::mutate($this->roomCode($request), function (array &$room) use ($request, $letter) {
             // Tebakan yang masuk setelah waktu giliran habis ditolak, giliran langsung dipindah
             if ($timeout = $this->applyTurnTimeoutIfExpired($room)) {
                 return response()->json(['state' => 'timeout'] + $timeout, 200);
             }
-
-            // Cek string kosong secara eksplisit: tombol "0" mengirim "0", yang bernilai false di PHP
-            if ($letter !== '') {
-                if (!$this->gameAlreadyStarted($room) || empty($room['roundsData'])) {
-                    return $this->gameNotReadyResponse();
-                }
-                $currentRound = end($room['roundsData']);
-                $currentRoundNum = (int) $currentRound['roundNumber'];
-
-                $availableLetters = $currentRound['availableLetters'];
-                $guessedLetters = $currentRound['guessedLetters'];
-                $currentPlayerTurn = $currentRound['currentPlayerTurn'];
-                $isAnswered = $currentRound['isAnswered'];
-                $playersList = collect(array_values($room['playersList']));
-                $playersCount = count($playersList);
-                $nextPlayerTurn = ((($playersCount - 1) == $currentPlayerTurn) ? 0 : ($currentPlayerTurn + 1));
-                $currentPlayer = $playersList->firstWhere('order', $currentPlayerTurn);
-                if (empty($currentPlayer)) {
-                    return $this->gameNotReadyResponse();
-                }
-                $currentPlayerScore = $currentPlayer['score'];
-                $turnCount = $currentRound['turnCount'];
-
-                // Perbandingan strict (true / ===), karena sekarang ada angka: jangan sampai "0" dibandingkan secara longgar
-                if (in_array($letter, $availableLetters, true) && !in_array($letter, $guessedLetters, true) && !$isAnswered) {
-                    // Kalau huruf belum ketebak, cek
-                    $currentWord = str_replace(' ','',trim(strtoupper($currentRound['currentWord'])));
-                    $uniqueLetters = [];
-                    $occurrences = 0;
-                    foreach (str_split($currentWord) as $char) {
-                        if (!in_array($char, $uniqueLetters, true)) { $uniqueLetters[] = $char; }
-                        if ($char === $letter) { $occurrences++;}
-                    }
-
-                    if ($occurrences > 0) {
-                        $score = 25 + (round(100/$occurrences));
-                    } else {
-                        $score = -25;
-                    }
-
-                    // Scoring and letter control
-                    $key = array_search($letter, $availableLetters, true);
-                    if ($key !== false) {
-                        $guessedLetters[] = $letter;
-                        unset($availableLetters[$key]);
-
-                        $allRevealed = empty(array_diff($uniqueLetters, $guessedLetters));
-
-                        $room['roundsData'][$currentRoundNum]['availableLetters'] = $availableLetters;
-                        $room['roundsData'][$currentRoundNum]['guessedLetters'] = $guessedLetters;
-                        $room['playersList'][$currentPlayer['id']]['score'] = $currentPlayerScore + $score;
-                        $this->appendTurnLog($room, $currentRoundNum, 'letter', $currentPlayer['id'], (int) $turnCount, $letter, $occurrences > 0, (int) $score);
-
-                        if ($allRevealed) {
-                            $room['roundsData'][$currentRoundNum]['isAnswered'] = true;
-                            $room['roundsData'][$currentRoundNum]['roundWinner'] = $currentPlayer['id'];
-
-                            $orderShuffled = $this->make_new_rounds($room);
-
-                            return response()->json([
-                                'state' => 'next_round',
-                                'sentence' => '"' . trim(strtoupper($currentRound['currentWord'])) . '"',
-                                'order_shuffled' => $orderShuffled, // false di ronde terakhir, karena tidak ada ronde baru
-                            ], 200);
-                        } else {
-                            $room['roundsData'][$currentRoundNum]['currentPlayerTurn'] = $nextPlayerTurn;
-                            $room['roundsData'][$currentRoundNum]['turnCount'] = $turnCount + 1;
-                            $room['roundsData'][$currentRoundNum]['turnStartedAt'] = now()->getTimestampMs();
-                        }
-                    }
-                }
+            if ($refusal = $this->actionRefusal($request, $room)) {
+                return $refusal;
             }
 
-            return response()->json([
-                'state' => 'next_turn',
-                'sentence' => null,
-            ], 200);
+            $currentRound = end($room['roundsData']);
+            $currentRoundNum = (int) $currentRound['roundNumber'];
+            $availableLetters = $currentRound['availableLetters'];
+            $guessedLetters = $currentRound['guessedLetters'];
+
+            // Cek string kosong secara eksplisit (tombol "0" mengirim "0", yang bernilai false di PHP), dan
+            // perbandingan strict (true / ===) supaya "0" tidak dibandingkan secara longgar
+            $key = $letter === '' ? false : array_search($letter, $availableLetters, true);
+            if ($key === false || in_array($letter, $guessedLetters, true)) {
+                return response()->json(['error' => 'Huruf ini sudah ditebak atau tidak bisa ditebak.'], 422);
+            }
+
+            $currentPlayer = $this->currentTurnPlayer($room);
+            $turnCount = (int) $currentRound['turnCount'];
+            $currentWord = str_replace(' ','',trim(strtoupper($currentRound['currentWord'])));
+            $uniqueLetters = [];
+            $occurrences = 0;
+            foreach (str_split($currentWord) as $char) {
+                if (!in_array($char, $uniqueLetters, true)) { $uniqueLetters[] = $char; }
+                if ($char === $letter) { $occurrences++; }
+            }
+
+            $score = $occurrences > 0 ? 25 + (round(100 / $occurrences)) : -25;
+
+            $guessedLetters[] = $letter;
+            unset($availableLetters[$key]);
+            $allRevealed = empty(array_diff($uniqueLetters, $guessedLetters));
+
+            $room['roundsData'][$currentRoundNum]['availableLetters'] = $availableLetters;
+            $room['roundsData'][$currentRoundNum]['guessedLetters'] = $guessedLetters;
+            $room['playersList'][$currentPlayer['id']]['score'] = $currentPlayer['score'] + $score;
+            $this->appendTurnLog($room, $currentRoundNum, 'letter', $currentPlayer['id'], $turnCount, $letter, $occurrences > 0, (int) $score);
+
+            if ($allRevealed) {
+                $this->finishRound($room, $currentPlayer, 'letter', $letter, (int) $score);
+                return response()->json(['state' => 'next_round'], 200);
+            }
+
+            $this->passTurn($room);
+            $this->addEvent($room, 'letter', [
+                'playerId' => $currentPlayer['id'],
+                'playerName' => $currentPlayer['name'],
+                'value' => $letter,
+                'correct' => $occurrences > 0,
+                'points' => (int) $score,
+            ]);
+
+            return response()->json(['state' => 'next_turn'], 200);
         });
     }
 
@@ -917,6 +1128,24 @@ class GameController extends Controller
             if ($this->gameAlreadyStarted($room)) {
                 unset($room['playersList'][$playerId]['tokenHash']);
                 $room['playersList'][$playerId]['leftAt'] = now('Asia/Jakarta')->toDateTimeString();
+
+                // Giliran pemain yang keluar dilewati (nextTurnOrder). Kalau dia keluar saat gilirannya sendiri,
+                // giliran langsung pindah; kalau sedang jeda, jam pemain berikutnya tetap mulai saat jeda selesai.
+                $round = end($room['roundsData']);
+                if ($round && !$round['isAnswered']) {
+                    $roundNumber = (int) $round['roundNumber'];
+                    $this->appendTurnLog($room, $roundNumber, 'left', $playerId, (int) $round['turnCount'], null, null, 0);
+                    $current = $this->currentTurnPlayer($room);
+                    if ($current !== null && $current['id'] === $playerId) {
+                        $break = $room['break'] ?? null;
+                        $breakUntil = is_array($break) && (int) $break['until'] > $this->nowMs() ? (int) $break['until'] : null;
+                        $this->passTurn($room, $breakUntil);
+                    }
+                }
+                $this->addEvent($room, 'left', [
+                    'playerId' => $playerId,
+                    'playerName' => $room['playersList'][$playerId]['name'],
+                ]);
             } else {
                 unset($room['playersList'][$playerId]);
             }

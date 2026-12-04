@@ -239,7 +239,12 @@
                                 <b>Jika batas waktu diatur</b> (di "Pengaturan Lainnya" saat lobby), setiap giliran punya waktu yang sama.<br>
                                 Waktu tetap berjalan walaupun sedang membuka hint atau mengetik kalimat.<br>
                                 Kalau waktunya habis, <b>pemain dikurangi {{ $mainService->turnTimeoutPenalty() }} poin</b> dan giliran pindah ke pemain berikutnya.<br>
-                                Waktu berhenti di antara ronde (sampai ronde berikutnya tampil) dan selama pemberitahuan waktu habis, jadi pemain berikutnya selalu mendapat waktu penuh.
+                                Waktu berhenti selama jeda (4 detik setelah ronde selesai, 2,5 detik setelah waktu habis), jadi pemain berikutnya selalu mendapat waktu penuh.
+                            </li>
+                            <li>
+                                <b>Hanya pemain yang sedang giliran</b> yang bisa menebak atau membuka hint, dari layarnya sendiri.<br>
+                                Selama jeda (awal game, setelah ronde selesai, setelah waktu habis), semua pemain melihat pemberitahuan yang sama dan belum ada yang bisa beraksi.<br>
+                                Pemain yang keluar di tengah game <b>dilewati gilirannya</b>.
                             </li>
                             <li>
                                 <b>Jika "Acak Urutan Tiap Ronde" dicentang</b> (di "Pengaturan Lainnya" saat lobby), urutan giliran diacak ulang setiap ronde baru.<br>

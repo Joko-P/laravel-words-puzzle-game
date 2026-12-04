@@ -151,6 +151,9 @@
                                             @case('timeout')
                                                 <i class="bi bi-hourglass-bottom text-danger"></i> Waktu habis
                                                 @break
+                                            @case('left')
+                                                <i class="bi bi-door-open text-secondary"></i> Keluar dari game
+                                                @break
                                             @default
                                                 {{ $event['type'] }}
                                         @endswitch

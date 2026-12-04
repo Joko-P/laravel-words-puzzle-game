@@ -5,7 +5,8 @@ A Laravel 13 (PHP 8.3+) party game in Indonesian, a bit like hangman. Players ta
 **It is being turned into real multiplayer (polling, no database), in phases.**
 - Phase 1 (done): game state lives in JSON room files instead of the session.
 - Phase 2 (done): each player joins from their own browser with a room code, name and avatar. The host picks the packs and presses Start, and the lobby updates by polling.
-- Phase 3 (next): the game screen doesn't poll yet, and **anyone in the room can still act for the current player**. Other screens only update when reloaded.
+- Phase 3 (done): the game screen polls, only the current player can act, the browser only gets a masked word, and the breaks between turns and rounds are timed by the server.
+- Phase 4 (next): presence (who is online), host handover when the host goes offline, kicking mid-game, skipping offline players, and mobile polish.
 
 The plan and decisions are in Claude's memory (`deferred-features`): no database ever (it must run on any PC with only PHP + Composer), no cron, polling with a configurable interval, server-timed breaks between rounds, the room code in the URL.
 
@@ -55,7 +56,7 @@ storage/app/private/rooms/.last-cleanup       ← stamp for the lazy cleanup
   The join form calls `room-preview/{code}` (throttled, like `join-room`) to show the room name and grey out taken avatars. The lobby's invite link is `/?join=CODE`, which opens that form with the code filled in.
 - **Leaving** (`leave_room()`, "Keluar Room" in the lobby, room details and main menu):
   - in the lobby, the player is removed;
-  - mid-game, they stay in `playersList` (their score and turn order are still used) but lose `tokenHash` and get `leftAt`. **Their turns aren't skipped yet** (phase 4);
+  - mid-game, they stay in `playersList` (their score and turn order are still used) but lose `tokenHash` and get `leftAt`. `nextTurnOrder()` skips them, and if it was their turn, the turn passes at once (a `left` entry goes in `turnLog`);
   - after game over, the room isn't touched.
 
   If the host leaves, `hostPlayerId` passes to the earliest-joined player still in the room. If nobody is left, the room is deleted (after `mutate()` returns, because `delete()` takes the same lock).
@@ -77,13 +78,15 @@ Room keys (the same as the old session game, so the game logic didn't change):
   - `turnTimeLimit`: seconds per turn set in the lobby (0 = no limit)
   - `shuffleEachRound`: the lobby's "Acak Urutan Tiap Ronde" checkbox (missing in older games = off)
   - `roundsData`: `[roundNumber => round]`
+  - `eventSeq`, `events`: the last 30 events (`addEvent()`), `{id, type, at, …}`, where `type` is `letter|sentence|hint|left|game_start|round_end|timeout`. A screen sends `?event=<last id>` and gets only the newer ones, so each notice shows once per screen.
+  - `break`: the latest server-timed break, `{eventId, type, until, durationMs, …}` (see the code map)
 - Each round:
   - `roundNumber`, `packId`, `wordId`, `currentWord` (a plain string). Word ids are only unique *within* a pack, so `packId` is needed to find the entry again.
-  - `turnLog`: `[{turn, playerId, type: letter|sentence|hint|timeout, value, correct, points}]`, one entry per action, added through `appendTurnLog()`. It's used for the game over summary. Rounds from before this field existed don't have it.
+  - `turnLog`: `[{turn, playerId, type: letter|sentence|hint|timeout|left, value, correct, points}]`, one entry per action, added through `appendTurnLog()`. It's used for the game over summary. Rounds from before this field existed don't have it.
   - `hints`, `hintsRevealed`, `hintLog`: `[{turn, playerId, penalty}]`
   - `availableLetters`, `guessedLetters`
   - `currentPlayerTurn` (a player's `order`), `turnCount` (the current turn number within the round, starting at 1)
-  - `turnStartedAt` (epoch milliseconds; reset whenever the turn passes; `null` = clock paused), `timeoutLog`: `[{turn, playerId, penalty}]`
+  - `turnStartedAt` (epoch milliseconds; reset whenever the turn passes; in the future while a break runs, because the clock starts when the break ends), `timeoutLog`: `[{turn, playerId, penalty}]`. `null` only appears in rooms started before phase 3; `startTurnClockIfPaused()` starts their clock.
   - `isAnswered`, `roundWinner`
 
 JSON turns numeric array keys into object keys and back: `roundsData` keys come back as ints, and `availableLetters` keeps its gaps after `unset()`. This was already the case with the old JSON session, so the code doesn't depend on sequential keys.
@@ -111,11 +114,29 @@ JSON turns numeric array keys into object keys and back: `roundsData` keys come 
     - reloads on 403/404, so the middleware sends the browser to the main menu with the message.
   - Read-only endpoints use `roomSnapshot($request)` (the copy `RoomAccess` read). Every endpoint that changes anything wraps its whole body in `RoomStore::mutate()`. Private helpers (`appendTurnLog`, `applyTurnTimeoutIfExpired`, `startTurnClockIfPaused`, `make_new_rounds`) take `array &$room` and change it directly; `shuffle_player_order()` takes and returns a players list.
   - `gameAlreadyStarted($room)` guards the endpoints: players can't be changed after Start, and the game screen and guesses are refused before it.
-  - `new_round_data()` builds a round; `make_new_rounds()` advances rounds and sets `endTime` once. With `shuffleEachRound` on, it reshuffles every player's `order` (via `shuffle_player_order($avoidFirstId)`) and starts the new round at order 0. It returns `true` when it just did that, which the guess handlers send as `order_shuffled` in their `next_round` response. Only the latest round's `currentPlayerTurn` is ever read, and every log stores `playerId`, so old rounds don't break when `order` changes.
-  - `game_screen_data()` strips `loadedWordsList`, unrevealed `hints` and every player's `tokenHash` (via `RoomPlayers::listForBrowser()`) before sending data to the browser. It still sends `currentWord`; phase 3 must replace that with a masked word. The game screen endpoints don't check yet *which* player is acting (phase 3).
-  - `applyTurnTimeoutIfExpired()` is the only place a timeout happens. It runs at the start of `game_screen_data()`, both guess handlers, `show_hint()` and `turn_timeout()`. It applies at most one timeout per call and does nothing before the time is up, so calling it repeatedly is safe.
-  - **Any new code that passes the turn must also reset `turnStartedAt`**, or the next player inherits the old clock. **Any new action must also call `appendTurnLog()`**, or it won't show in the summary.
-  - **The clock pauses between rounds and after a timeout.** `new_round_data()` and `applyTurnTimeoutIfExpired()` set `turnStartedAt` to `null`, and `startTurnClockIfPaused()` starts it in `game_screen_data()`, i.e. when the screen next loads its data: after the round popup is closed in any way (OK, outside click, Esc) or the page is reloaded. A `game_screen_data()` call that just applied a timeout leaves it paused; the screen shows the 2.5 s "Waktumu habis!" notice and reloads after it. In JS, `grabGameSessionData()` does nothing while `timeoutNoticeActive` or `roundAnsweredPopupActive` is true, so nothing restarts the clock early; `showRoundAnsweredPopup()` also stops the old round's countdown (`displayTimer(null)`), otherwise its timeout request would reload the data behind the popup.
+  - `new_round_data()` builds a round; `make_new_rounds()` advances rounds and sets `endTime` once. With `shuffleEachRound` on, it reshuffles every player's `order` (via `shuffle_player_order($avoidFirstId)`) and starts the new round at order 0. It returns `true` when it just did that, which `finishRound()` puts in the `round_end` break as `orderShuffled`. Only the latest round's `currentPlayerTurn` is ever read, and every log stores `playerId`, so old rounds don't break when `order` changes.
+  - **Game screen polling:** the game screen polls `game_screen_data()` every `game.poll_interval_ms` (5× slower while the tab is hidden), with `?since=<version>&event=<last event id>`.
+    - When the version matches and `needsUpdate()` is false (no timeout due), it answers just `{version, unchanged: true}`, without a write lock.
+    - Otherwise it runs `mutate()` (applies a due timeout, then `make_new_rounds()`) and returns `screenState()`.
+    - So **any player's poll applies a timeout**; there's no timeout endpoint anymore.
+  - `screenState()` is everything a screen gets:
+    - `you`, `is_my_turn`, `current_player_id/name`, `game_over`, `break`, the newer `events`, `last_event_id`, and the game data;
+    - it strips `loadedWordsList`, `events`, `eventSeq`, `break`, unrevealed `hints` and every player's `tokenHash` (via `RoomPlayers::listForBrowser()`);
+    - an unanswered round's `currentWord` is replaced by `maskedWord()` (`_` for every hidden character), and its `wordId`/`packId` are removed, so the answer never reaches a browser before the round ends.
+  - **Only the current player can act.** Both guess handlers and `show_hint()` call `actionRefusal()` first. It refuses when the game hasn't started or is finished, the round is already answered, a break is running (409), or it's not your turn (403, "Sekarang giliran X, bukan giliranmu."). The JS only enables the controls on your turn, outside a break.
+  - **Turns:**
+    - `currentTurnPlayer()` matches `order` strictly;
+    - `nextTurnOrder($room, $fromOrder)` returns the next `order` of a player without `leftAt` (`-1` = from the start);
+    - `passTurn()` is the single place the turn passes. It sets the next player, bumps `turnCount` and resets `turnStartedAt`.
+
+    **Any new code that passes the turn must use `passTurn()`**, or the next player inherits the old clock. **Any new action must also call `appendTurnLog()`** (or it won't show in the summary) **and `addEvent()`** (or the other screens won't show a notice).
+  - **Server-timed breaks:**
+    - `startBreak()` adds an event, stores `break` with `until`, and sets the current round's `turnStartedAt = until`. So the next clock starts when the break ends, no matter when each screen closes its popup. `activeBreak()` returns the break with `remainingMs` while it runs.
+    - Every screen shows the same popup for the remaining time, once per `eventId`, then refreshes. The popup has no button, no outside click or Esc, and no hide animation: SweetAlert's hide animation kept it on screen for seconds after the break ended.
+    - The breaks: `game_start` (3 s, "Bersiap!"); `round_end` (4 s: the answer, who got it, the points, the next player, and "Urutan pemain diacak!" when `orderShuffled`; after the last round the screen goes to game over); and `timeout` (2.5 s). The lengths are the `*_BREAK_MS` constants in `GameController`.
+    - Other actions (`letter`, `sentence`, `hint`, `left`) are only events, shown as a toast on the other players' screens.
+  - `applyTurnTimeoutIfExpired()` is the only place a timeout happens. It runs at the start of `game_screen_data()`, both guess handlers and `show_hint()`. It applies at most one timeout per call and does nothing before the time is up, so calling it repeatedly is safe. When an action's own request applies a due timeout, that action answers `{state: 'timeout'}` instead.
+  - `finishRound()` ends a round (a correct sentence or the last letter): it marks the round answered, calls `make_new_rounds()` and starts the `round_end` break.
   - `game_over_screen()` builds the summary with `buildGameSummary()`. It loads `WordsList::all()` once and calls `WordsList::wordInfo()` for each round's `desc`/`image`. If there's no `packId` (older games), it falls back to matching the word text.
 - `app/Services/WordsList.php`: loads and normalises word packs (see below).
 - `app/Services/Emoji.php`: OpenMoji avatars from `public/profile-pics-openmoji/`. The create and join forms both use `game-views/partials/avatar-picker.blade.php`, an inline grid (no modal on top of the form's modal). Its JS lives in `main-menu.blade.php`: pick, "Acak" (random among the enabled options), and `setTakenAvatars()`. The default avatar is a random one from the server.
@@ -143,11 +164,11 @@ JSON turns numeric array keys into object keys and back: `roundsData` keys come 
 
   Each rule is enforced in `show_hint()` on the server. The button state in JS only reflects it.
 - **Turn time limit** (optional, set under "Pengaturan Lainnya" in the lobby, 0–600 s, 0 = off):
-  - the clock keeps running during the hint and sentence prompts, but is paused between rounds (until the next round is on screen) and during the timeout notice;
-  - when it runs out, the current player loses `turn_timeout_penalty` points and the turn passes, which counts as a turn for the hint lock. The screen closes any open popup or modal and shows "Waktumu habis! -N poin!" for 2.5 s with no button; the next player's clock starts when it closes;
+  - the clock keeps running during the hint and sentence prompts, but not during the breaks (game start, between rounds, after a timeout);
+  - when it runs out, the current player loses `turn_timeout_penalty` points and the turn passes, which counts as a turn for the hint lock. Every screen closes any open popup or modal and shows the 2.5 s timeout break ("Waktumu habis! -N poin!" for that player); the next player's clock starts when it ends;
   - a guess or hint that arrives after the time is up is refused;
   - the bar in JS counts down from the server's `remaining_ms` (so the PC's clock doesn't matter), but the server decides when time is up.
-- **Turn order:** shuffled once at Start. Without "Acak Urutan Tiap Ronde", it stays fixed and each new round starts with the player after whoever ended the last round. With it, the order is reshuffled every new round, and the previous round's first player never goes first again. After the "Kalimat Berhasil Ditebak" popup closes, the screen shows "Urutan pemain diacak!" for 2.5 s with no button (`showOrderShuffledNotice()`, never after the last round); the new round's clock starts when it closes.
+- **Turn order:** shuffled once at Start. Without "Acak Urutan Tiap Ronde", it stays fixed and each new round starts with the player after whoever ended the last round. With it, the order is reshuffled every new round, and the previous round's first player never goes first again. The 4 s round-end break then also says "Urutan pemain diacak!" (never after the last round). Players who left mid-game are skipped.
 - **Leaderboard ties** are sorted by name (A–Z, case-insensitive), not by `order`, since `order` can change every round.
 - **Rounds:** at least 2 players, 1–16 rounds, capped at the number of words available.
 
