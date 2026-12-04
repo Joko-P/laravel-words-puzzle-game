@@ -8,14 +8,6 @@ use Illuminate\Support\Facades\DB;
 
 class MainService
 {
-    public function availableGameSessions()
-    {
-        $gameSessions = session('gameSessions', []);
-        $availableGameSessions = collect($gameSessions)->keys()->toArray();
-
-        return $availableGameSessions;
-    }
-
     public function returnAllLettersAsArray()
     {
         return [

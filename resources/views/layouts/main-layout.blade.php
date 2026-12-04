@@ -101,7 +101,7 @@
                 </div>
                 <div class="col-6 col-md-8">
                     <h4 class="m-0 text-center fw-bold" id="header-screen-title">@yield('page-title')</h4>
-                    <p class="m-0 text-center fw-bold" style="cursor: pointer; font-size: 0.875rem; line-height: 1rem;" id="sessionDetailsButton">{{ session('current_game')['name'] ?? '-' }}</p>
+                    <p class="m-0 text-center fw-bold" style="cursor: pointer; font-size: 0.875rem; line-height: 1rem;" id="sessionDetailsButton">{{ isset($currentRoom) ? $currentRoom['name'] . ' (' . $currentRoom['code'] . ')' : '-' }}</p>
                 </div>
                 <div class="col-3 col-md-2">
                     <p class="m-0 p-0 text-end fw-bold text-primary" style="font-size: 0.75rem; cursor: pointer;" onclick="displayCredits();">Credits</p>
@@ -122,19 +122,26 @@
         <div class="modal-dialog modal-dialog-centered model-dialog-scrollable modal-xl">
             <div class="modal-content">
                 <div class="modal-header justify-content-center">
-                    <h1 class="modal-title fs-3" id="sessionDetailsModalLabel">Detail Sesi Game</h1>
+                    <h1 class="modal-title fs-3" id="sessionDetailsModalLabel">Detail Room</h1>
                 </div>
                 <div class="modal-body py-3 d-flex flex-column align-items-center justify-content-center">
                     <div class="row m-0 p-0 px-5 g-2 w-100">
                         <div class="col-4 d-flex flex-row justify-content-between">
-                            <p class="m-0">Nama Sesi</p>
+                            <p class="m-0">Nama Room</p>
                             <p class="m-0">:</p>
                         </div>
                         <div class="col-8">
                             <p class="m-0 fw-bold" id="namaSesiInput"></p>
                         </div>
                         <div class="col-4 d-flex flex-row justify-content-between">
-                            <p class="m-0">Sesi Dibuat</p>
+                            <p class="m-0">Kode Room</p>
+                            <p class="m-0">:</p>
+                        </div>
+                        <div class="col-8">
+                            <p class="m-0 fw-bold font-monospace" id="roomCodeInput"></p>
+                        </div>
+                        <div class="col-4 d-flex flex-row justify-content-between">
+                            <p class="m-0">Room Dibuat</p>
                             <p class="m-0">:</p>
                         </div>
                         <div class="col-8">
@@ -166,7 +173,7 @@
                 </div>
                 <div class="modal-footer justify-content-center">
                     <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Tutup</button>
-                    <button type="button" class="btn btn-danger" id="sessionDeleteButton">Hapus Sesi</button>
+                    <button type="button" class="btn btn-danger" id="sessionDeleteButton">Hapus Room</button>
                 </div>
             </div>
         </div>
@@ -301,15 +308,31 @@
             const sessionDetailButton = $("#sessionDetailsButton");
             const sessionDeleteButton = $("#sessionDeleteButton");
 
+            // Di luar room (misal main menu) tidak ada detail yang bisa ditampilkan
+            const showNoRoomInfo = function() {
+                Swal.fire({
+                    icon: 'info',
+                    title: 'Belum ada room yang dipilih',
+                    theme: 'bootstrap-5',
+                    customClass: {
+                        confirmButton: 'btn btn-primary',
+                    },
+                });
+            };
+
             sessionDetailButton.click(function() {
+                @if (!isset($currentRoom))
+                    showNoRoomInfo();
+                    return;
+                @endif
                 $.ajax({
                     type: "GET",
-                    url: "{{ route('current-session-details') }}",
+                    url: "{{ isset($currentRoom) ? route('game.details', ['roomCode' => $currentRoom['code']]) : '' }}",
                     success: function(result) {
                         if (result) {
-                            console.log(result);
                             sessionDetailsModal.find("#playersListDetailArea").html('');
-                            sessionDetailsModal.find("#namaSesiInput").text(result.namaSesi);
+                            sessionDetailsModal.find("#namaSesiInput").text(result.roomName);
+                            sessionDetailsModal.find("#roomCodeInput").text(result.code);
                             sessionDetailsModal.find("#createdAtInput").text(result.sessionCreatedAt);
                             sessionDetailsModal.find("#startInput").text(result.startTime);
                             sessionDetailsModal.find("#finishInput").text(result.endTime);
@@ -347,15 +370,8 @@
                     },
                     error: function(err) {
                         console.log(err);
-                        if (err.status == 404) {
-                            Swal.fire({
-                                icon: 'info',
-                                title: 'Belum ada sesi game yang dipilih',
-                                theme: 'bootstrap-5',
-                                customClass: {
-                                    confirmButton: 'btn btn-primary',
-                                },
-                            });
+                        if (err.status == 404 || err.status == 403) {
+                            showNoRoomInfo();
                         }
                     }
                 });
@@ -365,7 +381,7 @@
                 const sessionName = sessionDetailsModal.find("#namaSesiInput").text();
                 Swal.fire({
                     title: 'Apakah Anda yakin?',
-                    text: `Anda akan menghapus sesi game "${sessionName}"!`,
+                    text: `Anda akan menghapus room "${sessionName}"!`,
                     icon: 'warning',
                     showCancelButton: true,
                     confirmButtonColor: '#d33',
@@ -376,7 +392,7 @@
                     if (result.isConfirmed) {
                         $.ajax({
                             type: "POST",
-                            url: "{{ route('delete-game-session') }}",
+                            url: "{{ isset($currentRoom) ? route('game.delete', ['roomCode' => $currentRoom['code']]) : '' }}",
                             data: {
                                 "_token": "{{ csrf_token() }}"
                             },

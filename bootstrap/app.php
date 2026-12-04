@@ -1,6 +1,7 @@
 <?php
 
-use App\Http\Middleware\ActiveGameSession;
+use App\Http\Middleware\CleanupAbandonedRooms;
+use App\Http\Middleware\RoomAccess;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
@@ -14,7 +15,11 @@ return Application::configure(basePath: dirname(__DIR__))
     )
     ->withMiddleware(function (Middleware $middleware): void {
         $middleware->alias([
-            'activeGameSession' => ActiveGameSession::class,
+            'roomAccess' => RoomAccess::class,
+        ]);
+        // Hapus room yang sudah lama ditinggalkan, tanpa cron (lihat RoomStore::cleanupIfDue)
+        $middleware->web(append: [
+            CleanupAbandonedRooms::class,
         ]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {

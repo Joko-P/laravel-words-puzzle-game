@@ -1,6 +1,8 @@
 # Tebak Kalimat (Guess the Phrase)
 
-A Laravel 13 (PHP 8.3+) party game in Indonesian, a bit like hangman. **One game master runs it on one screen**: players sit together, say what they want to do, and the game master clicks it in. Players take turns guessing a letter or the whole phrase, and can buy hints. It is not online multiplayer.
+A Laravel 13 (PHP 8.3+) party game in Indonesian, a bit like hangman. Players take turns guessing a letter or the whole phrase, and can buy hints.
+
+**It is being turned into real multiplayer (polling, no database), in phases.** Phase 1 is done: game state lives in JSON room files instead of the session. Until phases 2–3 land, **one game master still runs it on one screen**: players sit together, say what they want to do, and the game master clicks it in. The plan and decisions are in Claude's memory (`deferred-features`): no database ever (it must run on any PC with only PHP + Composer), no cron, polling with a configurable interval, server-timed breaks between rounds, the room code in the URL.
 
 UI text and code comments are in **Indonesian**. Keep new UI strings and comments in Indonesian too.
 
@@ -11,7 +13,7 @@ composer install
 php artisan serve
 ```
 
-- **Never run `php artisan migrate`, `db:seed` or similar without asking the user first.**, the game doesn't need any tables (see State below).
+- **Never run `php artisan migrate`, `db:seed` or similar without asking the user first.** The game doesn't need any tables, and it must stay that way (see State below).
 - Read the real `.env`, not `.env.example`, before saying how anything is configured. The real one uses `SESSION_DRIVER=file`, `CACHE_STORE=file`, `LOG_CHANNEL=daily` (logs go to `storage/logs/laravel-YYYY-MM-DD.log`) and `SESSION_LIFETIME=300`.
 - **The user doesn't keep a config cache.** They run `php artisan config:clear`, so Laravel reads `config/` directly. If `bootstrap/cache/config.php` exists, it's stale: settings missing from it read as null. `MainService` has no fallback defaults (the user's choice), so a stale cache makes hints cost 0 and unlock from turn 1. When a config change "doesn't apply", check for that file first.
 - There are no real tests (only Laravel's example tests). To verify changes, run `php artisan serve`, then drive the flow with `curl` (with a cookie jar) and/or the browser pane.
@@ -20,15 +22,29 @@ php artisan serve
 
 The game code is on `main_local`. `main` only has the README. Work branches are merged into `main_local` with a normal `git merge`: `main_local` already has merge commits, so `--ff-only` fails.
 
-## State: everything lives in the Laravel session
+## State: rooms are JSON files (`app/Services/RoomStore.php`)
 
-No database models are used. All game data is in the session:
+No database. Each game is a **room** with a 6-character code (`RoomStore::CODE_PATTERN`, `[A-HJ-NP-Z2-9]{6}`, no 0/O/1/I):
 
-- `gameSessions.<namaSesi>`: one entry per game. Keys:
-  - `namaSesi`, `urlEncodedNamaSesi`
+```
+storage/app/private/rooms/<CODE>/state.json   ← the whole room (pretty-printed JSON)
+storage/app/private/rooms/<CODE>/.lock        ← only for flock()
+storage/app/private/rooms/.last-cleanup       ← stamp for the lazy cleanup
+```
+
+- **Never read or write `state.json` directly.** Use `RoomStore::read($code)` (shared lock) or `RoomStore::mutate($code, function (array &$room) { … })` (exclusive lock). `mutate()` writes only if `$room` changed: it bumps `version`, sets `updatedAt`, writes `state.json.tmp` and renames it over `state.json`, so the file is never half-written. It returns the callback's return value. Controllers build their response **inside** the callback, so a whole action happens under one lock. It throws `App\Exceptions\RoomNotFoundException`, which renders as JSON 404 or a redirect to the main menu, if the room is gone. Readers take the lock too, because on Windows a locked file can't be read or replaced underneath someone else.
+- **Who may open a room:** the browser that created it. On "Buat Room", `MainController::start_new_game` makes a random token, stores its sha256 hash as `ownerTokenHash` and sets the encrypted cookie `tk_room` = `{code, token}` (`app/Services/RoomCookie.php`, 7 days, one room per browser). `RoomAccess` middleware checks it on every `game/{roomCode}/…` route. Phase 2 moves the token onto player entries (host and joined players).
+- **The session holds no game data anymore**, only CSRF, flash errors and `emojiDeck`. The main menu drops the old `gameSessions` / `current_game` keys.
+- **Lazy cleanup, no cron:** `CleanupAbandonedRooms` (terminable middleware on the `web` group, non-AJAX GET only) calls `RoomStore::cleanupIfDue()` after the response is sent. It runs at most once every `game.room_cleanup_every_minutes` (10) and deletes rooms whose `state.json` hasn't changed for `game.room_idle_hours` (24).
+- `storage/app/private/` is git-ignored. Room files contain every answer (`loadedWordsList`, `currentWord`), so they must never be web-reachable. The web root must be `public/`.
+
+Room keys (the same as the old session game, so the game logic didn't change):
+
+- Room:
+  - `schema` (1), `code`, `roomName` (display only, any characters, max 40, always escaped), `version`, `updatedAt`, `ownerTokenHash`
   - `sessionCreatedAt`, `startTime`, `endTime`
   - `playersList`: `[id => {id, name, profilePicID, profilePicPath, score, order}]`
-  - `loadedWordsList`: shuffled word entries for the game, `{id, packId, word, hints}`. `desc` and `image` are deliberately left out to keep the session small; the game over summary looks them up in the pack files.
+  - `loadedWordsList`: shuffled word entries for the game, `{id, packId, word, hints}`. `desc` and `image` are deliberately left out to keep the room file small; the game over summary looks them up in the pack files.
   - `roundsAmount`, `currentRound`
   - `turnTimeLimit`: seconds per turn set in the lobby (0 = no limit)
   - `shuffleEachRound`: the lobby's "Acak Urutan Tiap Ronde" checkbox (missing in older games = off)
@@ -41,19 +57,20 @@ No database models are used. All game data is in the session:
   - `currentPlayerTurn` (a player's `order`), `turnCount` (the current turn number within the round, starting at 1)
   - `turnStartedAt` (epoch milliseconds; reset whenever the turn passes; `null` = clock paused), `timeoutLog`: `[{turn, playerId, penalty}]`
   - `isAnswered`, `roundWinner`
-- `current_game`: `{name, url}`. This is **per browser, not per tab**: running two games in two tabs doesn't work.
 
-**Session names are used as dot-notation session keys** (`'gameSessions.' . $name`), so they must match `^[A-Za-z0-9_\-]+$`. That rule is validated in `MainController::start_new_game`. A dot in a name splits it into nested keys and causes 500s.
+JSON turns numeric array keys into object keys and back: `roundsData` keys come back as ints, and `availableLetters` keeps its gaps after `unset()`. This was already the case with the old JSON session, so the code doesn't depend on sequential keys.
 
 ## Code map
 
-- `routes/web.php`: menu routes, plus the `game/{urlEncodedNamaSesi}/…` group behind the `activeGameSession` middleware (`app/Http/Middleware/ActiveGameSession.php`). The middleware compares the URL parameter with `current_game`'s stored URL-encoded name.
-- `app/Http/Controllers/MainController.php`: create, continue and delete sessions, session details, random avatar.
-- `app/Http/Controllers/GameController.php`: lobby, players, start, rounds, guesses, hints, game over.
-  - Use `currentSessionKey()` / `currentSession()` for the session path.
-  - `gameAlreadyStarted()` guards the endpoints: players can't be changed after Start, and the game screen and guesses are refused before it.
+- `routes/web.php`: menu routes (`/`, `start-new-game`, `continue` = back to the cookie's room, `get-random-picture`), plus the `game/{roomCode}/…` group (route names `game.*`, `roomCode` constrained to `RoomStore::CODE_PATTERN`) behind the `roomAccess` middleware.
+  - `app/Http/Middleware/RoomAccess.php`: the room must exist and the `tk_room` cookie's token must match. Otherwise it redirects to the main menu with a message (403/404 JSON for AJAX). On success it puts the room on `$request->attributes` (`room`) and shares `$currentRoom` (`code`, `name`) with every view. Views build room URLs as `route('game.…', ['roomCode' => $currentRoom['code']])`.
+  - `app/Http/Middleware/CleanupAbandonedRooms.php`: see the lazy cleanup above. Both are registered in `bootstrap/app.php`.
+- `app/Http/Controllers/MainController.php`: main menu (with the remembered room, if it still exists), create room, continue, random avatar.
+- `app/Http/Controllers/GameController.php`: lobby, players, start, rounds, guesses, hints, game over, room details (`room_details()`, only display fields) and delete (`delete_room()`).
+  - Read-only endpoints use `roomSnapshot($request)` (the copy `RoomAccess` read). Every endpoint that changes anything wraps its whole body in `RoomStore::mutate()`. Private helpers (`appendTurnLog`, `applyTurnTimeoutIfExpired`, `startTurnClockIfPaused`, `make_new_rounds`) take `array &$room` and change it directly; `shuffle_player_order()` takes and returns a players list.
+  - `gameAlreadyStarted($room)` guards the endpoints: players can't be changed after Start, and the game screen and guesses are refused before it.
   - `new_round_data()` builds a round; `make_new_rounds()` advances rounds and sets `endTime` once. With `shuffleEachRound` on, it reshuffles every player's `order` (via `shuffle_player_order($avoidFirstId)`) and starts the new round at order 0. It returns `true` when it just did that, which the guess handlers send as `order_shuffled` in their `next_round` response. Only the latest round's `currentPlayerTurn` is ever read, and every log stores `playerId`, so old rounds don't break when `order` changes.
-  - `game_screen_data()` strips `loadedWordsList` and unrevealed `hints` before sending data to the browser.
+  - `game_screen_data()` strips `ownerTokenHash`, `loadedWordsList` and unrevealed `hints` before sending data to the browser. It still sends `currentWord`; phase 3 must replace that with a masked word.
   - `applyTurnTimeoutIfExpired()` is the only place a timeout happens. It runs at the start of `game_screen_data()`, both guess handlers, `show_hint()` and `turn_timeout()`. It applies at most one timeout per call and does nothing before the time is up, so calling it repeatedly is safe.
   - **Any new code that passes the turn must also reset `turnStartedAt`**, or the next player inherits the old clock. **Any new action must also call `appendTurnLog()`**, or it won't show in the summary.
   - **The clock pauses between rounds and after a timeout.** `new_round_data()` and `applyTurnTimeoutIfExpired()` set `turnStartedAt` to `null`, and `startTurnClockIfPaused()` starts it in `game_screen_data()`, i.e. when the screen next loads its data: after the round popup is closed in any way (OK, outside click, Esc) or the page is reloaded. A `game_screen_data()` call that just applied a timeout leaves it paused; the screen shows the 2.5 s "Waktumu habis!" notice and reloads after it. In JS, `grabGameSessionData()` does nothing while `timeoutNoticeActive` or `roundAnsweredPopupActive` is true, so nothing restarts the clock early; `showRoundAnsweredPopup()` also stops the old round's countdown (`displayTimer(null)`), otherwise its timeout request would reload the data behind the popup.
@@ -63,7 +80,7 @@ No database models are used. All game data is in the session:
 - `app/Services/MainService.php`: helpers.
   - `returnAllLettersAsArray()` returns the guessable characters, A–Z and 0–9. Each round copies it into `availableLetters`.
   - `hintPenalty()`, `hintUnlocksAfterTurn()` and `turnTimeoutPenalty()` read config with no fallback; the defaults live only in `config/game.php`.
-- `config/game.php`: `hint_penalty` (`GAME_HINT_PENALTY`, default 5), `hint_unlocks_after_turn` (`GAME_HINT_UNLOCKS_AFTER_TURN`, default 5) and `turn_timeout_penalty` (`GAME_TURN_TIMEOUT_PENALTY`, default 35).
+- `config/game.php`: `hint_penalty` (`GAME_HINT_PENALTY`, default 5), `hint_unlocks_after_turn` (`GAME_HINT_UNLOCKS_AFTER_TURN`, default 5), `turn_timeout_penalty` (`GAME_TURN_TIMEOUT_PENALTY`, default 35), `room_idle_hours` (`GAME_ROOM_IDLE_HOURS`, default 24) and `room_cleanup_every_minutes` (`GAME_ROOM_CLEANUP_EVERY_MINUTES`, default 10).
 - Views in `resources/views/`: `layouts/main-layout.blade.php`, with header, rules and credits modals, and `@inject('mainService', …)`. Plus `game-views/{main-menu,lobby,game-screen,game-over-screen}.blade.php`. The front end is Bootstrap 5.3, jQuery 4 and SweetAlert2. Tailwind/Vite are installed but not used.
 
 ## Game rules (keep the rules modal in sync)

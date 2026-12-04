@@ -3,139 +3,83 @@
 namespace App\Http\Controllers;
 
 use App\Services\Emoji;
-use App\Services\MainService;
-use Carbon\Carbon;
+use App\Services\RoomCookie;
+use App\Services\RoomStore;
 use Illuminate\Http\Request;
+use Illuminate\Support\Str;
 
 class MainController extends Controller
 {
-    protected $mainService;
-
-    public function __construct(MainService $mainService)
+    public function main_menu_index(Request $request)
     {
-        $this->mainService = $mainService;
-    }
-
-    public function main_menu_index()
-    {
-        $availableGameSessions = $this->mainService->availableGameSessions();
+        // Data game versi lama (disimpan di session) sudah tidak dipakai, jadi dibuang supaya session tetap kecil
+        session()->forget(['gameSessions', 'current_game']);
 
         return view('game-views.main-menu', [
-            'availableGameSessions' => $availableGameSessions,
+            'rememberedRoom' => $this->rememberedRoom($request),
         ]);
+    }
+
+    /**
+     * Room yang diingat cookie browser ini, kalau room-nya masih ada dan token-nya cocok.
+     * Kalau room-nya sudah tidak ada (dihapus / dibersihkan), cookie-nya ikut dihapus.
+     */
+    private function rememberedRoom(Request $request): ?array
+    {
+        $cookie = RoomCookie::read($request);
+        if ($cookie === null) {
+            return null;
+        }
+
+        $room = RoomStore::read($cookie['code']);
+        if ($room === null || !RoomStore::checkOwner($room, $cookie['token'])) {
+            RoomCookie::forget();
+            return null;
+        }
+
+        return [
+            'code' => $room['code'],
+            'name' => (string) ($room['roomName'] ?? $room['code']),
+            'started' => !empty($room['startTime']),
+            'finished' => !empty($room['endTime']),
+        ];
     }
 
     public function start_new_game(Request $request)
     {
-        $request = $request->merge([
-            'namaSesi' => str_replace(' ', '_', trim($request->input('namaSesi'))),
+        $request->merge([
+            'roomName' => trim((string) $request->input('roomName')),
         ]);
 
+        // Nama room hanya untuk ditampilkan (selalu di-escape), jadi karakter apa pun boleh.
+        // Yang dipakai di URL dan nama folder adalah kode room-nya.
         $validated = $request->validate([
-            'namaSesi' => [
+            'roomName' => [
                 'required',
                 'string',
-                // Nama sesi dipakai sebagai key session (dot notation) dan parameter URL,
-                // jadi titik dan karakter spesial akan merusak alur game.
-                'regex:/^[A-Za-z0-9_\-]+$/',
-                function ($attribute, $value, $fail) use ($request) {
-                    $gameSessions = session('gameSessions', []);
-                    $sessionAlreadyExists = isset($gameSessions[$value]);
-
-                    if ($sessionAlreadyExists) {
-                        $fail("Sesi game dengan nama tersebut sudah ada!");
-                    }
-                },
-            ]
+                'max:40',
+            ],
         ], [
-            'namaSesi.regex' => 'Nama sesi hanya boleh berisi huruf, angka, - dan _',
+            'roomName.required' => 'Nama room wajib diisi.',
+            'roomName.max' => 'Nama room maksimal 40 karakter.',
         ]);
 
-        session([
-            'gameSessions.' . $validated['namaSesi'] => [
-                'namaSesi' => $validated['namaSesi'],
-                'urlEncodedNamaSesi' => urlencode($validated['namaSesi']),
-                'sessionCreatedAt' => now('Asia/Jakarta')->toDateTimeString(),
-                'startTime' => null,
-                'endTime' => null,
-                'playersList' => [],
-                'loadedWordsList' => [],
-                'roundsData' => [],
-                'roundsAmount' => 1,
-                'currentRound' => 1,
-            ]
-        ]);        
+        $token = Str::random(40);
+        $code = RoomStore::create($validated['roomName'], $token);
+        RoomCookie::remember($code, $token);
 
-        session()->put('current_game', [
-            'name' => $validated['namaSesi'],
-            'url' => urlencode($validated['namaSesi']),
-        ]);
-
-        return redirect()->route('game.lobby', ['urlEncodedNamaSesi' => session('gameSessions')[$validated['namaSesi']]['urlEncodedNamaSesi']]);
+        return redirect()->route('game.lobby', ['roomCode' => $code]);
     }
 
     public function continue_game(Request $request)
     {
-        $request = $request->merge([
-            'namaSesi' => str_replace(' ', '_', trim($request->input('namaSesi'))),
-        ]);
-
-        $validated = $request->validate([
-            'namaSesi' => [
-                'required',
-                'string',
-                function ($attribute, $value, $fail) use ($request) {
-                    $gameSessions = session('gameSessions', []);
-                    // Cek juga urlEncodedNamaSesi supaya sesi lama yang rusak (nama mengandung titik) tidak bikin error 500
-                    $sessionExists = isset($gameSessions[$value]['urlEncodedNamaSesi']);
-
-                    if (!$sessionExists) {
-                        $fail("Sesi game dengan nama tersebut tidak ditemukan!");
-                    }
-                },
-            ]
-        ]);
-
-        session()->put('current_game', [
-            'name' => $validated['namaSesi'],
-            'url' => urlencode($validated['namaSesi']),
-        ]);
-
-        return redirect()->route('game.lobby', ['urlEncodedNamaSesi' => session('gameSessions')[$validated['namaSesi']]['urlEncodedNamaSesi']]);
-    }
-
-    public function current_session_details(Request $request)
-    {
-        $currentGameName = session('current_game.name');
-        $currentGameSession = $currentGameName ? session('gameSessions.' . $currentGameName) : null;
-
-        if (!$currentGameSession) {
-            return response()->json(['error' => 'No active game session found.'], 404);
+        $room = $this->rememberedRoom($request);
+        if ($room === null) {
+            return redirect()->route('main-menu')->withErrors(['error' => 'Room sebelumnya tidak ditemukan atau sudah dihapus.']);
         }
 
-        $currentGameSession['sessionCreatedAt'] = $currentGameSession['sessionCreatedAt'] ? Carbon::parse($currentGameSession['sessionCreatedAt'], 'Asia/Jakarta')->format('Y-m-d H:i:s') : null;
-        
-
-        return response()->json($currentGameSession);
-    }
-
-    public function delete_game_session(Request $request)
-    {
-        $currentGameSessionName = session('current_game');
-
-        if (!$currentGameSessionName) {
-            return response()->json(['error' => 'No active game session found.'], 404);
-        }
-
-        // Remove the current game session from the session data
-        $gameSessions = session('gameSessions', []);
-        unset($gameSessions[$currentGameSessionName['name']]);
-        session()->put('gameSessions', $gameSessions);
-
-        // Clear the current game session
-        session()->forget('current_game');
-
-        return response()->json(['success' => 'Game session deleted successfully.']);
+        // Lobby sendiri meneruskan ke game screen / game over kalau game-nya sudah mulai / selesai
+        return redirect()->route('game.lobby', ['roomCode' => $room['code']]);
     }
 
     public function get_random_picture(Request $request)

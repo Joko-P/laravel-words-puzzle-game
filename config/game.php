@@ -42,4 +42,21 @@ return [
 
     'turn_timeout_penalty' => (int) env('GAME_TURN_TIMEOUT_PENALTY', 35),
 
+    /*
+    |--------------------------------------------------------------------------
+    | Pembersihan Room
+    |--------------------------------------------------------------------------
+    |
+    | Room disimpan sebagai file di storage/app/private/rooms/. Room yang tidak
+    | berubah selama room_idle_hours jam dianggap ditinggalkan dan dihapus.
+    | Pengecekannya ikut berjalan saat halaman dibuka (tanpa cron), paling
+    | sering sekali tiap room_cleanup_every_minutes menit.
+    | Bisa diubah lewat GAME_ROOM_IDLE_HOURS dan GAME_ROOM_CLEANUP_EVERY_MINUTES di .env.
+    |
+    */
+
+    'room_idle_hours' => (float) env('GAME_ROOM_IDLE_HOURS', 24),
+
+    'room_cleanup_every_minutes' => (int) env('GAME_ROOM_CLEANUP_EVERY_MINUTES', 10),
+
 ];

@@ -46,11 +46,17 @@
 </div>
 <div class="row m-0 mt-5 gy-2 gy-sm-0 d-flex flex-row justify-content-center align-items-center w-100">
     <div class="col-12 col-sm-6 col-md-4">
-        <button type="button" class="btn btn-lg btn-outline-dark w-100 fw-bold" id="newGameBtn">Mulai Game Baru</button>
+        <button type="button" class="btn btn-lg btn-outline-dark w-100 fw-bold" id="newGameBtn">Buat Room Baru</button>
     </div>
-    <div class="col-12 col-sm-6 col-md-4">
-        <button type="button" class="btn btn-lg btn-outline-dark w-100 fw-bold" id="resumeGameBtn">Lanjutkan Game Sebelumnya</button>
-    </div>
+    @if ($rememberedRoom)
+        {{-- Room terakhir yang dibuat di browser ini (diingat lewat cookie), selama room-nya masih ada --}}
+        <div class="col-12 col-sm-6 col-md-4">
+            <a href="{{ route('continue-game') }}" class="btn btn-lg btn-outline-dark w-100 fw-bold" id="resumeGameBtn">
+                Lanjutkan Room
+                <span class="d-block small fw-normal text-truncate">{{ $rememberedRoom['name'] }} ({{ $rememberedRoom['code'] }}){{ $rememberedRoom['finished'] ? ' - selesai' : ($rememberedRoom['started'] ? ' - sedang main' : '') }}</span>
+            </a>
+        </div>
+    @endif
 </div>
 @endsection
 @push('modals')
@@ -60,42 +66,21 @@
             <form action="{{ route('start-new-game') }}" method="POST">
                 @csrf
                 <div class="modal-header justify-content-center">
-                    <h1 class="modal-title fs-3" id="startNewGameModalLabel">Mulai Game Baru</h1>
+                    <h1 class="modal-title fs-3" id="startNewGameModalLabel">Buat Room Baru</h1>
                 </div>
                 <div class="modal-body d-flex flex-column align-items-center justify-content-center">
                     <div class="input-group input-group-sm my-3 w-50">
-                        <span class="input-group-text border-dark-subtle">Nama Sesi</span>
-                        <input type="text" class="form-control border-dark-subtle" id="namaSesiInput" name="namaSesi" placeholder="Nama Sesi" required>
+                        <span class="input-group-text border-dark-subtle">Nama Room</span>
+                        <input type="text" class="form-control border-dark-subtle" id="roomNameInput" name="roomName" placeholder="Nama Room" maxlength="40" value="{{ old('roomName') }}" required>
                     </div>
+                    @if ($rememberedRoom)
+                        <p class="small text-muted text-center m-0">
+                            Room sebelumnya (<span class="fw-bold">{{ $rememberedRoom['code'] }}</span>) akan ditinggalkan, dan otomatis terhapus setelah lama tidak dipakai.
+                        </p>
+                    @endif
                 </div>
                 <div class="modal-footer justify-content-center">
-                    <button type="submit" class="btn btn-lg btn-dark">Mulai!</button>
-                </div>
-            </form>
-        </div>
-    </div>
-</div>
-<div class="modal fade" id="continueGameModal" tabindex="-1" aria-labelledby="continueGameModalLabel" aria-hidden="true">
-    <div class="modal-dialog modal-dialog-centered model-dialog-scrollable modal-xl">
-        <div class="modal-content">
-            <form action="{{ route('continue-game') }}" method="POST">
-                @csrf
-                <div class="modal-header justify-content-center">
-                    <h1 class="modal-title fs-3" id="continueGameModalLabel">Lanjutkan Game</h1>
-                </div>
-                <div class="modal-body d-flex flex-column align-items-center justify-content-center">
-                    <div class="input-group input-group-sm my-3 w-50">
-                        <label class="input-group-text" for="nameSesiSelect">Sesi</label>
-                        <select class="form-select border-dark-subtle" name="namaSesi" id="nameSesiSelect" required>
-                            <option selected value="" disabled>Pilih Sesi Game</option>
-                            @foreach ($availableGameSessions as $sessionName)
-                                <option value="{{ $sessionName }}">{{ $sessionName }}</option>
-                            @endforeach
-                        </select>
-                    </div>
-                </div>
-                <div class="modal-footer justify-content-center">
-                    <button type="submit" class="btn btn-lg btn-dark">Lanjutkan!</button>
+                    <button type="submit" class="btn btn-lg btn-dark">Buat!</button>
                 </div>
             </form>
         </div>
@@ -106,9 +91,7 @@
 <script>
     $(document).ready(function() {
         const startNewButton = $("button#newGameBtn");
-        const resumeButton = $("button#resumeGameBtn");
         const startNewGameModal = $("div#startNewGameModal");
-        const continueGameModal = $("div#continueGameModal");
         const words = [
             { text: "GAME", start: 0 },
             { text: "TEBAK", start: 1 },
@@ -175,11 +158,7 @@
         });
         
         startNewGameModal.on('shown.bs.modal', function () {
-            $(this).find('input#namaSesiInput').first().focus();
-        });
-        
-        resumeButton.on('click', function() {
-            continueGameModal.modal('show');
+            $(this).find('input#roomNameInput').first().focus();
         });
 
         animateGameIcon();

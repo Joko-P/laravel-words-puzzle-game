@@ -49,7 +49,7 @@
             <button type="button" class="btn btn-success w-100 fw-bold fs-6" id="addNewPlayerButton"><i class="bi bi-plus-square-fill pe-2"></i>Tambah Pemain</button>
         </div>
         <div class="col-12 col-md-7">
-            <form method="POST" action="{{ route('game.start-game', ['urlEncodedNamaSesi' => session('current_game')['url']]) }}">
+            <form method="POST" action="{{ route('game.start-game', ['roomCode' => $currentRoom['code']]) }}">
                 @csrf
                 <div class="row m-0 p-0 gx-1 d-flex flex-row justify-content-center align-items-center w-100">
                     <div class="col-12 py-2">
@@ -204,7 +204,7 @@
         addNewPlayerButton.on('click', function() {
             $.ajax({
                 type: "POST",
-                url: "{{ route('game.add-new-player', ['urlEncodedNamaSesi' => session('current_game')['url']]) }}",
+                url: "{{ route('game.add-new-player', ['roomCode' => $currentRoom['code']]) }}",
                 data: {
                     "_token": "{{ csrf_token() }}",
                     profilePicID: profilePicIdSelectionInput.val(),
@@ -227,7 +227,7 @@
         refreshPlayersListButton.on('click', function() {
             $.ajax({
                 type: "GET",
-                url: "{{ route('game.fetch-players-list', ['urlEncodedNamaSesi' => session('current_game')['url']]) }}",
+                url: "{{ route('game.fetch-players-list', ['roomCode' => $currentRoom['code']]) }}",
                 success: function(result) {
                     if (result) {
                         playerListArea.html('');
@@ -278,7 +278,7 @@
                     "_token": "{{ csrf_token() }}",
                     player_id: playerId,
                 },
-                url: "{{ route('game.delete-player', ['urlEncodedNamaSesi' => session('current_game')['url']]) }}",
+                url: "{{ route('game.delete-player', ['roomCode' => $currentRoom['code']]) }}",
                 success: function(result) {
                     if (result && result.success) {
                         refreshPlayersListButton.trigger('click');

@@ -262,7 +262,7 @@
         function sendTurnTimeout() {
             $.ajax({
                 type: "POST",
-                url: "{{ route('game.turn-timeout', ['urlEncodedNamaSesi' => session('current_game.url')]) }}",
+                url: "{{ route('game.turn-timeout', ['roomCode' => $currentRoom['code']]) }}",
                 data: {
                     "_token" : "{{ csrf_token() }}",
                 },
@@ -289,7 +289,7 @@
             timeoutNoticeActive = true;
 
             displayTimer(null); // hentikan bar timer lama selama pemberitahuan tampil
-            $('.modal.show').modal('hide'); // modal Bootstrap (Peraturan, Credits, Detail Sesi). Popup SweetAlert lain otomatis tergantikan
+            $('.modal.show').modal('hide'); // modal Bootstrap (Peraturan, Credits, Detail Room). Popup SweetAlert lain otomatis tergantikan
 
             Swal.fire({
                 icon: 'warning',
@@ -392,11 +392,11 @@
 
             $.ajax({
                 type: "GET",
-                url: "{{ route('game.game-screen-data', ['urlEncodedNamaSesi' => session('current_game.url')]) }}",
+                url: "{{ route('game.game-screen-data', ['roomCode' => $currentRoom['code']]) }}",
                 success: function(result) {
                     if (result) {
                         if (result.game_over) {
-                            window.location.href = "{{ route('game.game-over-screen', ['urlEncodedNamaSesi' => session('current_game.url')]) }}";
+                            window.location.href = "{{ route('game.game-over-screen', ['roomCode' => $currentRoom['code']]) }}";
                         }
 
                         gameSessionData = result.game_session_data;
@@ -613,7 +613,7 @@
                 showHintButton.prop('disabled', true);
                 $.ajax({
                     type: "POST",
-                    url: "{{ route('game.show-hint', ['urlEncodedNamaSesi' => session('current_game.url')]) }}",
+                    url: "{{ route('game.show-hint', ['roomCode' => $currentRoom['code']]) }}",
                     data: {
                         "_token" : "{{ csrf_token() }}",
                     },
@@ -663,7 +663,7 @@
             if (letter) {
                 $.ajax({
                     type: "POST",
-                    url: "{{ route('game.guess-the-letter', ['urlEncodedNamaSesi' => session('current_game.url')]) }}",
+                    url: "{{ route('game.guess-the-letter', ['roomCode' => $currentRoom['code']]) }}",
                     data: {
                         "_token" : "{{ csrf_token() }}",
                         letter: letter,
@@ -703,7 +703,7 @@
             if (sentence) {
                 $.ajax({
                     type: "POST",
-                    url: "{{ route('game.guess-the-sentence', ['urlEncodedNamaSesi' => session('current_game.url')]) }}",
+                    url: "{{ route('game.guess-the-sentence', ['roomCode' => $currentRoom['code']]) }}",
                     data: {
                         "_token" : "{{ csrf_token() }}",
                         sentence: sentence,

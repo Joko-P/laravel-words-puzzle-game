@@ -2,16 +2,19 @@
 
 use App\Http\Controllers\GameController;
 use App\Http\Controllers\MainController;
+use App\Services\RoomStore;
 use Illuminate\Support\Facades\Route;
 
 Route::get('/', [MainController::class, 'main_menu_index'])->name('main-menu');
 Route::post('/start-new-game', [MainController::class, 'start_new_game'])->name('start-new-game');
-Route::post('/continue-game', [MainController::class, 'continue_game'])->name('continue-game');
-Route::get('/current-session-details', [MainController::class, 'current_session_details'])->name('current-session-details');
-Route::post('/delete-game-session', [MainController::class, 'delete_game_session'])->name('delete-game-session');
+Route::get('/continue', [MainController::class, 'continue_game'])->name('continue-game');
 Route::get('/get-random-picture', [MainController::class, 'get_random_picture'])->name('get-random-picture');
 
-Route::name('game.')->prefix('game/{urlEncodedNamaSesi}')->middleware(['activeGameSession'])->group(function () {
+// {roomCode} = kode room 6 karakter (lihat RoomStore). Middleware roomAccess memastikan room-nya ada dan browser ini terdaftar di sana.
+Route::name('game.')->prefix('game/{roomCode}')->where(['roomCode' => RoomStore::CODE_PATTERN])->middleware(['roomAccess'])->group(function () {
+    Route::get('/details', [GameController::class, 'room_details'])->name('details');
+    Route::post('/delete', [GameController::class, 'delete_room'])->name('delete');
+
     Route::get('/lobby', [GameController::class, 'lobby_index'])->name('lobby');
     Route::get('/get-words-list', [GameController::class,'get_words_list'])->name('get-words-list');
     Route::post('/add-new-player', [GameController::class,'add_new_player'])->name('add-new-player');
