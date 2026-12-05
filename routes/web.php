@@ -22,7 +22,7 @@ Route::name('game.')->prefix('game/{roomCode}')->where(['roomCode' => RoomStore:
 
     Route::get('/lobby', [GameController::class, 'lobby_index'])->name('lobby');
     Route::get('/lobby-state', [GameController::class, 'lobby_state'])->name('lobby-state');
-    Route::get('/get-words-list', [GameController::class,'get_words_list'])->name('get-words-list');
+    Route::post('/lobby-settings', [GameController::class,'update_lobby_settings'])->name('lobby-settings');
     Route::post('/kick-player', [GameController::class,'kick_player'])->name('kick-player');
     Route::post('/end-game', [GameController::class,'end_game'])->name('end-game');
 

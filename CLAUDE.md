@@ -88,17 +88,18 @@ Room keys (the same as the old session game, so the game logic didn't change):
   - `sessionCreatedAt`, `startTime`, `endTime`
   - `playersList`: `[id => {id, name, profilePicID, score, order, tokenHash, joinedAt, leftAt?, kicked?}]`, in join order (`RoomPlayers` builds entries). `order` is `null` until Start.
   - `kickedTokenHashes`: token hashes of kicked players, only for `RoomAccess`'s message. Never sent to a browser (`screenState()` strips it).
-  - `loadedWordsList`: shuffled word entries for the game, `{id, packId, word, hints}`. `desc` and `image` are deliberately left out to keep the room file small; the game over summary looks them up in the pack files.
+  - `loadedWordsList`: shuffled word entries for the game, `{id, packId, word, hints, hintPenalties}`. `desc` and `image` are deliberately left out to keep the room file small; the game over summary looks them up in the pack files.
   - `roundsAmount`, `currentRound`
   - `turnTimeLimit`: seconds per turn set in the lobby (0 = no limit)
   - `shuffleEachRound`: the lobby's "Acak Urutan Tiap Ronde" checkbox (missing in older games = off)
+  - `lobbySettings`: `{packs, rounds, turnTimeLimit, shuffleEachRound}`, what the host picked in the lobby (see the lobby in the code map). Only for display and for a new host to continue from; Start uses its own form values and overwrites this with them.
   - `roundsData`: `[roundNumber => round]`
   - `eventSeq`, `events`: the last 30 events (`addEvent()`), `{id, type, at, …}`, where `type` is `letter|sentence|hint|left|kicked|skipped|host_changed|game_start|round_end|timeout|game_ended`. A screen sends `?event=<last id>` and gets only the newer ones, so each notice shows once per screen.
   - `break`: the latest server-timed break, `{eventId, type, until, durationMs, …}` (see the code map)
 - Each round:
   - `roundNumber`, `packId`, `wordId`, `currentWord` (a plain string). Word ids are only unique *within* a pack, so `packId` is needed to find the entry again.
   - `turnLog`: `[{turn, playerId, type: letter|sentence|hint|timeout|left|kicked|skipped, value, correct, points}]`, one entry per action, added through `appendTurnLog()`. It's used for the game over summary. Rounds from before this field existed don't have it.
-  - `hints`, `hintsRevealed`, `hintLog`: `[{turn, playerId, penalty}]`
+  - `hints` (texts only), `hintPenalties` (each hint's own price from the pack, `null` = `hint_penalty`; missing in rooms started before it existed), `hintsRevealed`, `hintLog`: `[{turn, playerId, penalty}]`
   - `availableLetters`, `guessedLetters`
   - `currentPlayerTurn` (a player's `order`), `turnCount` (the current turn number within the round, starting at 1)
   - `turnStartedAt` (epoch milliseconds; reset whenever the turn passes; in the future while a break runs, because the clock starts when the break ends), `timeoutLog`: `[{turn, playerId, penalty}]`. `null` only appears in rooms started before phase 3; `startTurnClockIfPaused()` starts their clock.
@@ -125,9 +126,16 @@ JSON turns numeric array keys into object keys and back: `roundsData` keys come 
   - `playerId($request)` is this browser's player. `isHost($request, $room)` takes the room as an argument, because inside `mutate()` you must check the fresh copy (the host may have just changed).
   - `lobby_state()` is what the lobby polls, every `game.poll_interval_ms`; it slows down 5× while the tab is hidden. With `?since=<version>` it answers just `{unchanged: true, online}` when nothing changed. It first hands the host over if the host is offline. The lobby JS:
     - re-renders the player list, and updates the "Offline" badges from `online` on every answer;
+    - shows the selected packs (`settings` in the answer: pack display data without words, `availableWords`, rounds, timer, shuffle) to every player;
     - goes to the game screen when `started`;
     - reloads when `youAreHost` changes, to show or hide the host controls;
     - reloads on 403/404, so the middleware sends the browser to the main menu with the message.
+  - **Lobby pack picker:**
+    - The lobby shows the selected packs to everyone (icon, name, word count, author, description). Non-hosts also see the rounds, timer and shuffle as badges.
+    - The host's "Pilih Pack" button opens a full-screen modal (`#packBrowserModal`, pushed to the layout's `modals` stack) with every pack as a card, including "Terverifikasi" / "Belum Diverifikasi". The page gets `allPacks` (`WordsList::summaries()`, host only), and search and the "Terverifikasi saja" switch filter it in the browser (case- and accent-insensitive). There's no server search.
+    - Every change by the host (picking a pack, rounds, timer, shuffle) is saved with `update_lobby_settings()` (`POST lobby-settings`, host only, before Start, debounced in JS) into `lobbySettings`, which bumps `version`, so the other lobbies update on their next poll. Unknown pack ids are dropped. It uses `Validator::make()` and returns 422 JSON itself, because `bootstrap/app.php` renders validation errors as JSON only under `api/*`.
+    - Start still posts the host's form (the selected packs go in as hidden `wordsList[]` inputs just before submit) and validates it as before. The page fills the form from `lobbySettings`, or from the old input after a failed Start.
+    - **Never send words to the lobby.** `summaries()` and `uniqueWordCount()` exist so the lobby gets pack info and counts without any answers. The old `get-words-list` route, which sent every pack with all its words to any player, was removed.
   - Read-only endpoints use `roomSnapshot($request)` (the copy `RoomAccess` read). Every endpoint that changes anything wraps its whole body in `RoomStore::mutate()`. Private helpers (`appendTurnLog`, `applyTurnTimeoutIfExpired`, `startTurnClockIfPaused`, `make_new_rounds`) take `array &$room` and change it directly; `shuffle_player_order()` takes and returns a players list.
   - `gameAlreadyStarted($room)` guards the endpoints: players can't be changed after Start, and the game screen and guesses are refused before it.
   - `new_round_data()` builds a round; `make_new_rounds()` advances rounds and sets `endTime` once. With `shuffleEachRound` on, it reshuffles every player's `order` (via `shuffle_player_order($avoidFirstId)`) and starts the new round at order 0. It returns `true` when it just did that, which `finishRound()` puts in the `round_end` break as `orderShuffled`. Only the latest round's `currentPlayerTurn` is ever read, and every log stores `playerId`, so old rounds don't break when `order` changes.
@@ -175,7 +183,7 @@ JSON turns numeric array keys into object keys and back: `roundsData` keys come 
   - wrong: −20 × letters still hidden, and the turn passes.
 - **Revealing the last letter** also ends the round. Whoever does it wins the round.
 - **Hints:**
-  - revealed in order from a word's `hints`, and they cost the current player `hint_penalty` points;
+  - revealed in order from a word's `hints`, and they cost the current player `hint_penalty` points, unless the pack gives that hint its own price (`hintPenaltyFor()`; 0 = free). The hint button shows the next hint's price ("gratis" when 0);
   - the player keeps their turn;
   - locked while `turnCount <= hint_unlocks_after_turn`;
   - at most **one hint per turn**, checked with `hintLog`.
@@ -200,8 +208,27 @@ The file name is the pack id.
 **Only `example-words-pack` is in git.** `storage/app/words-list/.gitignore` and `public/images/words-images/.gitignore` ignore every other pack and image folder (the image one uses `/*` + `!/example-words-pack/`, because a bare `*` would also ignore the files inside the re-included folder). The user's real packs exist only on their PC, so a fresh clone or worktree has just the example pack: "Alat Tulis Sekolah (Contoh)", 16 school-stationery words, every image CC0 from Wikimedia Commons.
 
 ```json
-{ "name": "Pack Name", "words": { "<uuid>": { "word": "STARDEW VALLEY", "hints": ["vaguest", "...", "most obvious"] } } }
+{
+  "name": "Pack Name",
+  "description": "Plain text shown in the lobby",
+  "author": "Who made it",
+  "verified": true,
+  "tags": ["search", "words"],
+  "icon": "images/pack-icons/<pack id>.png",
+  "iconColor": "#FFFFFF",
+  "iconBackground": "#198754",
+  "words": { "<uuid>": { "word": "STARDEW VALLEY", "hints": ["vaguest", "...", { "text": "most obvious", "penalty": 15 }] } }
+}
 ```
+
+- **Pack fields** (all optional except `name` and `words`), normalised by `WordsList::normalizePackMeta()`:
+  - `description`: plain text, no HTML (newlines kept), max 300 characters. Shown with `.text()` in the lobby.
+  - `author` (max 40); `tags` (max 8, each max 20, duplicates dropped; only used for search).
+  - `verified`: only a real JSON `true` counts (`"true"` as a string doesn't). The verification process itself is a future feature (with the login and contribute system).
+  - `icon`: an image under `public/images/pack-icons/` (checked by `imageUrl($path, 'pack-icons')`). Without it, the icon is the first letter or digit of the name, like Google's default profile picture: `iconColor` on `iconBackground`, both strictly `#RRGGBB`. A missing background is picked from the pack id (always the same per pack); a missing text colour is black or white, whichever reads better.
+  - `public/images/pack-icons/.gitignore` ignores every icon except `example-words-pack.*`, like the word images.
+- **Hints** can be plain text (price `hint_penalty`) or `{"text", "penalty"}` with their own price (an integer 0–1000; anything else falls back to `hint_penalty`). `normalizeEntry()` splits them into `hints` (texts) and `hintPenalties` (prices).
+- Packs are sorted by name. `WordsList::all()` is cached per request, because it reads and parses every pack file.
 
 - `word` uses only **A–Z, 0–9 and spaces**, because no other character can be guessed. `WordsList::normalizeEntry()` enforces this with `^[A-Z0-9 ]+$`, *after* uppercasing and collapsing spaces, so lowercase input is fine. Any other entry is skipped and logged. Each part must be ≤ 16 characters, because the game screen wraps rows at 16 columns.
 - Digits and spelled-out numbers are different answers: `5 CM` doesn't match a guess of `LIMA CM`. Only use digits where they're really part of the name.

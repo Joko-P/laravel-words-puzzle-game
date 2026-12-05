@@ -568,7 +568,7 @@
                 title = `${event.playerName} menebak "${event.value}"`;
                 text = `Salah, ${event.points} poin`;
             } else if (event.type === 'hint') {
-                title = `${event.playerName} membuka hint ${event.hintNumber}/${event.hintsTotal} (${event.points} poin)`;
+                title = `${event.playerName} membuka hint ${event.hintNumber}/${event.hintsTotal} (${event.points < 0 ? `${event.points} poin` : 'gratis'})`;
                 text = event.value;
             } else if (event.type === 'left') {
                 title = `${event.playerName} keluar dari game`;
@@ -820,7 +820,8 @@
             } else if (hintsState.total && hintsState.used_this_turn && hintsState.revealed.length < hintsState.total) {
                 hintCounterText = `(${hintsState.revealed.length}/${hintsState.total})`;
             } else if (hintsState.total) {
-                hintCounterText = `(${hintsState.revealed.length}/${hintsState.total}, -${hintsState.penalty} poin)`;
+                // Harga hint berikutnya; tiap hint bisa punya harga sendiri dari pack-nya
+                hintCounterText = `(${hintsState.revealed.length}/${hintsState.total}, ${hintsState.penalty > 0 ? `-${hintsState.penalty} poin` : 'gratis'})`;
             }
             $("span#hintCounter").text(hintCounterText);
         }
@@ -859,7 +860,7 @@
             Swal.fire({
                 icon: 'question',
                 title: 'Buka hint?',
-                text: `Skormu akan dikurangi ${hintsState.penalty} poin.`,
+                text: hintsState.penalty > 0 ? `Skormu akan dikurangi ${hintsState.penalty} poin.` : 'Hint ini gratis, skormu tidak berkurang.',
                 theme: 'bootstrap-5',
                 showCancelButton: true,
                 confirmButtonText: 'Ya, buka hint',

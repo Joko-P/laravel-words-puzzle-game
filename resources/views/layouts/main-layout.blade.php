@@ -232,7 +232,8 @@
                             <li>
                                 <b>Jika membuka hint</b>, 1 hint akan ditampilkan (urut dari hint pertama).<br>
                                 Hint baru bisa dibuka <b>setelah giliran ke-{{ $mainService->hintUnlocksAfterTurn() }}</b> di setiap ronde, <b>maksimal 1 hint per giliran</b>.<br>
-                                Pemain yang sedang giliran <b>dikurangi {{ $mainService->hintPenalty() }} poin</b>, tapi gilirannya tidak hilang.
+                                Pemain yang sedang giliran <b>dikurangi {{ $mainService->hintPenalty() }} poin</b>, tapi gilirannya tidak hilang.<br>
+                                Beberapa pack memberi harga sendiri untuk hint tertentu (bisa lebih mahal, lebih murah, atau gratis). Harga hint berikutnya selalu tertulis di tombol hint.
                             </li>
                             <li>
                                 <b>Jika batas waktu diatur</b> (di "Pengaturan Lainnya" saat lobby), setiap giliran punya waktu yang sama.<br>

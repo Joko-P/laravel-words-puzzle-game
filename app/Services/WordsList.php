@@ -10,25 +10,53 @@ use Illuminate\Support\Facades\Log;
  *
  * {
  *     "name": "Nama Pack",
+ *     "description": "Opsional, teks biasa (tanpa HTML), tampil di lobby",
+ *     "author": "Opsional, nama pembuat pack",
+ *     "verified": true,
+ *     "tags": ["opsional", "untuk pencarian"],
+ *     "icon": "Opsional, misal images/pack-icons/<pack id>.png (di folder public/)",
+ *     "iconColor": "#FFFFFF",
+ *     "iconBackground": "#198754",
  *     "words": {
  *         "<id unik, misal UUID>": {
  *             "word": "KALIMAT",
- *             "hints": ["hint 1", "hint 2"],
+ *             "hints": ["hint 1", {"text": "hint 2 dengan harga sendiri", "penalty": 15}],
  *             "desc": "Opsional, boleh pakai <b>tebal</b>, <i>miring</i>, <u>garis bawah</u>, <s>coret</s>, <a href='https://...'>link</a>",
  *             "image": "Opsional, misal images/words-images/<pack id>/<word id>.jpg (di folder public/)"
  *         }
  *     }
  * }
  *
+ * Semua field selain "name" dan "words" opsional. Tanpa "icon", ikon pack berupa huruf pertama namanya
+ * dengan warna iconColor di atas iconBackground (kalau tidak diisi, warnanya dipilih dari id pack).
+ * Hint boleh berupa teks biasa (harganya hint_penalty di config/game.php), atau {"text", "penalty"} untuk harga sendiri.
+ *
  * Format lama ("words": ["KALIMAT", ...]) masih bisa dibaca; id-nya dibuat otomatis dan hints-nya kosong.
- * Semua pack dinormalisasi ke bentuk: [id => ['id' => ..., 'word' => ..., 'hints' => [...]]].
+ * Semua pack dinormalisasi ke bentuk: [id => ['id' => ..., 'word' => ..., 'hints' => [...], 'hintPenalties' => [...]]].
  */
 class WordsList
 {
     protected static string $folder = 'app/words-list';
 
+    // Warna latar ikon huruf kalau pack tidak mengisi iconBackground (dipilih dari id pack, jadi selalu sama)
+    private const ICON_BACKGROUNDS = ['#0D6EFD', '#6610F2', '#6F42C1', '#D63384', '#DC3545', '#FD7E14', '#198754', '#20C997', '#0DCAF0', '#495057', '#FFC107'];
+
+    // Batas panjang data pack yang tampil di lobby
+    private const DESCRIPTION_MAX = 300;
+    private const AUTHOR_MAX = 40;
+    private const TAG_MAX = 20;
+    private const TAGS_MAX = 8;
+    private const HINT_PENALTY_MAX = 1000;
+
+    // Hasil all() untuk request ini, karena semua file pack dibaca dan diparse setiap kali
+    private static ?object $cache = null;
+
     public static function all(): object
     {
+        if (self::$cache !== null) {
+            return self::$cache;
+        }
+
         $path = storage_path(self::$folder);
         $lists = [];
         foreach (File::files($path) as $file) {
@@ -54,23 +82,61 @@ class WordsList
                 continue;
             }
 
-            $lists[$id] = [
-                'name' => $words_set['name'] ?? $id,
-                'words' => $words,
-            ];
+            $lists[$id] = self::normalizePackMeta($words_set, (string) $id) + ['words' => $words];
         }
-        return collect($lists);
+
+        // Urut nama (A-Z), supaya daftar pack di lobby selalu sama urutannya
+        uasort($lists, fn ($a, $b) => strcasecmp($a['name'], $b['name']));
+
+        return self::$cache = collect($lists);
     }
 
-    public static function all_list(): array
+    /**
+     * Data pack untuk ditampilkan di lobby, TANPA kalimat-kalimatnya (jawaban tidak boleh sampai ke browser).
+     * $ids null = semua pack; kalau diisi, hanya pack itu (urut sesuai $ids, id yang tidak ada dilewati).
+     */
+    public static function summaries(?array $ids = null): array
     {
-        return self::all()
-            ->map(fn ($pack, $id) => [
-                'id' => $id,
-                'name' => $pack['name'] . " (" . count($pack['words']) . " Words)",
-            ])
-            ->values()
-            ->toArray();
+        $packs = self::all();
+        $ids ??= $packs->keys()->all();
+
+        $result = [];
+        foreach ($ids as $id) {
+            $pack = $packs[(string) $id] ?? null;
+            if ($pack === null) {
+                continue;
+            }
+
+            $result[] = [
+                'id' => (string) $id,
+                'name' => $pack['name'],
+                'description' => $pack['description'],
+                'author' => $pack['author'],
+                'verified' => $pack['verified'],
+                'tags' => $pack['tags'],
+                'wordCount' => count($pack['words']),
+                'icon' => $pack['icon'],
+            ];
+        }
+
+        return $result;
+    }
+
+    /**
+     * Jumlah kalimat berbeda dari beberapa pack sekaligus (kalimat yang sama di dua pack dihitung sekali),
+     * sama seperti saat game dimulai. Dipakai untuk batas jumlah ronde.
+     */
+    public static function uniqueWordCount(array $ids): int
+    {
+        $packs = self::all();
+        $words = [];
+        foreach ($ids as $id) {
+            foreach ($packs[(string) $id]['words'] ?? [] as $entry) {
+                $words[$entry['word']] = true;
+            }
+        }
+
+        return count($words);
     }
 
     public static function find(string $id): array
@@ -103,10 +169,26 @@ class WordsList
             return null;
         }
 
-        $hints = array_values(array_filter(
-            array_map(fn ($hint) => is_string($hint) ? trim($hint) : '', (array) ($entry['hints'] ?? [])),
-            fn ($hint) => $hint !== ''
-        ));
+        // Hint berupa teks, atau {"text": ..., "penalty": N} kalau harganya beda dari hint_penalty.
+        // hintPenalties sejajar dengan hints: null = pakai harga default.
+        $hints = [];
+        $hintPenalties = [];
+        foreach ((array) ($entry['hints'] ?? []) as $hint) {
+            $penalty = null;
+            if (is_array($hint)) {
+                $rawPenalty = $hint['penalty'] ?? null;
+                if (is_int($rawPenalty) && $rawPenalty >= 0 && $rawPenalty <= self::HINT_PENALTY_MAX) {
+                    $penalty = $rawPenalty;
+                }
+                $hint = $hint['text'] ?? '';
+            }
+            $hint = is_string($hint) ? trim($hint) : '';
+            if ($hint === '') {
+                continue;
+            }
+            $hints[] = $hint;
+            $hintPenalties[] = $penalty;
+        }
 
         // "desc" dan "image" opsional, hanya dipakai untuk ringkasan di game over screen
         $optionalText = fn ($value) => (is_string($value) && trim($value) !== '') ? trim($value) : null;
@@ -115,6 +197,7 @@ class WordsList
             'id' => (string) ($id ?? $entry['id'] ?? 'legacy-' . md5($word)),
             'word' => $word,
             'hints' => $hints,
+            'hintPenalties' => $hintPenalties,
             'desc' => $optionalText($entry['desc'] ?? null),
             'image' => $optionalText($entry['image'] ?? null),
         ];
@@ -150,7 +233,7 @@ class WordsList
      * Hanya file gambar yang benar-benar ada di public/images/words-images/ yang diterima,
      * selain itu (path aneh, "../", file tidak ada) diabaikan saja.
      */
-    public static function imageUrl(?string $image): ?string
+    public static function imageUrl(?string $image, string $folder = 'words-images'): ?string
     {
         if (!is_string($image)) {
             return null;
@@ -158,7 +241,8 @@ class WordsList
 
         $image = ltrim(str_replace('\\', '/', trim($image)), '/');
         // .jfif sebenarnya file JPEG biasa (sering didapat dari "Save image as" di browser)
-        if (!preg_match('#^images/words-images/[A-Za-z0-9_\-/]+\.(jpe?g|jfif|png|webp|gif|svg)$#i', $image)) {
+        if (!preg_match('#^images/' . preg_quote($folder, '#') . '/[A-Za-z0-9_\-/]+\.(jpe?g|jfif|png|webp|gif|svg)$#i', $image)
+            || str_contains($image, '..')) {
             return null;
         }
         if (!is_file(public_path($image))) {
@@ -191,6 +275,73 @@ class WordsList
             'descHtml' => self::formatDescription($entry['desc'] ?? null),
             'imageUrl' => self::imageUrl($entry['image'] ?? null),
         ];
+    }
+
+    /**
+     * Data pack selain kalimatnya, sudah dirapikan. Semua teks di sini tampil di lobby lewat .text() (bukan HTML),
+     * dan warna / path ikon dicek ketat karena dipakai di atribut style dan src.
+     */
+    private static function normalizePackMeta(array $pack, string $id): array
+    {
+        $text = function ($value, int $max): ?string {
+            if (!is_string($value)) {
+                return null;
+            }
+            // Baris baru boleh (deskripsi), spasi lain dirapikan
+            $value = trim(preg_replace("/[^\S\n]+/u", ' ', str_replace("\r", '', $value)));
+            return $value === '' ? null : mb_substr($value, 0, $max);
+        };
+
+        $name = $text($pack['name'] ?? null, 60) ?? $id;
+
+        $tags = [];
+        foreach ((array) ($pack['tags'] ?? []) as $tag) {
+            $tag = $text($tag, self::TAG_MAX);
+            if ($tag !== null && !in_array(mb_strtolower($tag), array_map('mb_strtolower', $tags), true)) {
+                $tags[] = $tag;
+            }
+        }
+
+        return [
+            'name' => $name,
+            'description' => $text($pack['description'] ?? null, self::DESCRIPTION_MAX),
+            'author' => $text($pack['author'] ?? null, self::AUTHOR_MAX),
+            // Hanya true yang benar-benar boolean ("true" sebagai teks tidak dihitung)
+            'verified' => ($pack['verified'] ?? false) === true,
+            'tags' => array_slice($tags, 0, self::TAGS_MAX),
+            'icon' => self::packIcon($pack, $id, $name),
+        ];
+    }
+
+    /**
+     * Ikon pack: gambar dari "icon" (harus ada di public/images/pack-icons/), atau ikon huruf seperti foto profil
+     * default akun Google: huruf pertama nama pack dengan warna teks dan latar.
+     */
+    private static function packIcon(array $pack, string $id, string $name): array
+    {
+        $hexColor = fn ($value) => (is_string($value) && preg_match('/^#[0-9A-Fa-f]{6}$/', $value)) ? strtoupper($value) : null;
+
+        $background = $hexColor($pack['iconBackground'] ?? null)
+            ?? self::ICON_BACKGROUNDS[crc32($id) % count(self::ICON_BACKGROUNDS)];
+        // Tanpa iconColor, pilih hitam atau putih, mana yang lebih terbaca di atas latarnya
+        $color = $hexColor($pack['iconColor'] ?? null) ?? (self::isLightColor($background) ? '#212529' : '#FFFFFF');
+
+        $letter = preg_match('/[\p{L}\p{N}]/u', $name, $match) ? mb_strtoupper($match[0]) : '?';
+
+        return [
+            'url' => self::imageUrl(is_string($pack['icon'] ?? null) ? $pack['icon'] : null, 'pack-icons'),
+            'letter' => $letter,
+            'color' => $color,
+            'background' => $background,
+        ];
+    }
+
+    // Kecerahan warna (rumus luminance sRGB sederhana), untuk memilih teks hitam / putih
+    private static function isLightColor(string $hex): bool
+    {
+        [$r, $g, $b] = array_map('hexdec', str_split(substr($hex, 1), 2));
+
+        return (0.299 * $r + 0.587 * $g + 0.114 * $b) > 160;
     }
 
     private static function normalizeWords(array $words, string $filename): array
