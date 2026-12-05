@@ -62,9 +62,9 @@ return [
     */
 
     'providers' => [
+        // Akun disimpan sebagai file JSON di storage/app/private/users (lihat App\Services\UserStore), tanpa database
         'users' => [
-            'driver' => 'eloquent',
-            'model' => env('AUTH_MODEL', User::class),
+            'driver' => 'json-users',
         ],
 
         // 'users' => [

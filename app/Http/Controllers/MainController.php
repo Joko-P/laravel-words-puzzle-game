@@ -8,6 +8,7 @@ use App\Services\RoomCookie;
 use App\Services\RoomPlayers;
 use App\Services\RoomStore;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Str;
 
@@ -26,6 +27,8 @@ class MainController extends Controller
             'emojis' => Emoji::all(),
             'defaultPic' => Arr::random(Emoji::all()),
             'joinCode' => RoomStore::isValidCode($joinCode) ? $joinCode : null,
+            // Akun yang sedang login (null = tamu). Nama tampilannya mengisi "Nama Kamu" di form buat / gabung room.
+            'account' => Auth::user(),
         ]);
     }
 
@@ -106,7 +109,7 @@ class MainController extends Controller
         $token = Str::random(40);
         $code = RoomStore::create(
             $validated['roomName'],
-            fn (array $room) => RoomPlayers::make($room, $validated['playerName'], $validated['profilePicID'], $token)
+            fn (array $room) => RoomPlayers::make($room, $validated['playerName'], $validated['profilePicID'], $token, Auth::id())
         );
         RoomCookie::remember($code, $token);
 
@@ -146,7 +149,7 @@ class MainController extends Controller
                     return 'Avatar ini sudah dipakai pemain lain di room ini. Pilih avatar lain.';
                 }
 
-                $player = RoomPlayers::make($room, $validated['playerName'], $validated['profilePicID'], $token);
+                $player = RoomPlayers::make($room, $validated['playerName'], $validated['profilePicID'], $token, Auth::id());
                 $room['playersList'][$player['id']] = $player;
 
                 return null;
