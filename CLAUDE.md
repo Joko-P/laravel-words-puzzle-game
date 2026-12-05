@@ -107,10 +107,40 @@ Room keys (the same as the old session game, so the game logic didn't change):
 
 JSON turns numeric array keys into object keys and back: `roundsData` keys come back as ints, and `availableLetters` keeps its gaps after `unset()`. This was already the case with the old JSON session, so the code doesn't depend on sequential keys.
 
+## Accounts: users are JSON files too (`app/Services/UserStore.php`)
+
+Accounts are optional; guests can still create and join rooms. They exist for player data now and for submitting packs later (planned: packs built server-side from an HTML form, saved in `words-list`, unverified after every create or edit). There is **no password reset** (the user's choice: "just a game").
+
+```
+storage/app/private/users/<id>.json          ← one account (pretty-printed; safe to edit by hand, e.g. "role": "admin")
+storage/app/private/users/locks/<id>.lock    ← only for flock()
+storage/app/private/users/usernames/<key>    ← contains the account id; key = lowercase username
+```
+
+- **Three different names:**
+  - `id`: random `u_` + 10 characters, never changes, never shown. It's the file name and what other data points to (`userId` on room players, later the owner/author of packs).
+  - `username`: chosen by the user, for logging in. `[A-Za-z0-9_]`, 3–20 characters, case-insensitive (stored as typed, looked up by the lowercase key). `UserStore::RESERVED_USERNAMES` can't be registered.
+  - `displayName`: shown in games. It uses the same rules as player names, so it can fill "Nama Kamu" directly.
+- **Uniqueness without a database:** `create()` writes the account file, then claims `usernames/<key>` with `fopen(…, 'x')`, which fails if the file already exists. If the claim loses, the account file is deleted again. So two simultaneous registrations of the same name can't both succeed (tested with 8 parallel processes).
+- Use `UserStore::find()`, `findByUsername()`, `create()` and `mutate()`, never the files directly (the same locking and tmp+rename writes as `RoomStore`). `mutate()` never changes `id` or `username`; renaming would need a new claim.
+- **Admin:** `"role": "admin"` in the account file, set by hand. There's no admin feature yet besides the badge in the main menu.
+- **Laravel auth:** `config/auth.php` uses the `json-users` driver, registered in `AppServiceProvider`. It's `app/Auth/JsonUserProvider.php`, which returns `app/Auth/JsonUser.php` (not Eloquent; `App\Models\User` is the unused skeleton model). `Auth::user()`, `Auth::attempt()` and "remember me" work as usual; the remember token is stored in the account file.
+- **`AuthController`:**
+  - `register` logs in right away, with remember on;
+  - `login` is limited to 5 failed attempts per minute per username + IP (`RateLimiter`), with a generic "Username atau password salah.";
+  - `logout` invalidates the session (the `tk_room` cookie is separate, so the player stays in their room);
+  - `username_suggestions` (`UserStore::suggestUsernames()`: `budi_r`, `budi_rahmadi`, `budirahmadi`, `b_rahmadi`, `rahmadi_b`, then patterns with random digits; only free names; `?acak=1` shuffles) and `username_check`.
+
+  The forms are the "Masuk" and "Daftar" modals in the main menu (`_form` = `login` / `register` reopens the right modal after an error; passwords are never flashed back).
+- **Rate limits:** the account routes use the named limiters `auth-forms` (20/min) and `username-tools` (60/min) from `AppServiceProvider`. Plain `throttle:N,1` shares **one counter per IP across every route that uses it** (`join-room` and `room-preview` too), so new throttled routes should use a named limiter with their own key.
+- **Rooms:** a logged-in player's entry gets `userId` (`RoomPlayers::make(..., Auth::id())`, `null` for guests). `forBrowser()` strips it, like `tokenHash`. Nothing reads it yet; it's there for future stats.
+- `storage/app/private/` is git-ignored, so accounts (with password hashes) never reach git.
+
 ## Code map
 
 - `routes/web.php`:
   - menu routes: `/`, `start-new-game`, `join-room`, `room-preview/{code}`, and `continue` (back to the cookie's room). `join-room` and `room-preview` are throttled to 30 per minute;
+  - account routes: `register`, `login`, `logout`, `username-suggestions`, `username-check` (see Accounts above);
   - the `game/{roomCode}/…` group (route names `game.*`, `roomCode` constrained to `RoomStore::CODE_PATTERN`) behind the `roomAccess` middleware.
   - `app/Http/Middleware/RoomAccess.php`: the room must exist and the `tk_room` cookie's token must match one of its players. Otherwise it redirects to the main menu with a message (403/404 JSON for AJAX) and, on page loads only, forgets a cookie that points at this room. On success it touches the player's presence file and puts `room` and `playerId` on `$request->attributes` and shares `$currentRoom` (`code`, `name`, `playerId`, `isHost`) with every view. Views build room URLs as `route('game.…', ['roomCode' => $currentRoom['code']])`.
   - `app/Http/Middleware/CleanupAbandonedRooms.php`: see the lazy cleanup above. Both are registered in `bootstrap/app.php`.

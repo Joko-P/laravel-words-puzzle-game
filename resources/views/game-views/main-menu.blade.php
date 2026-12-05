@@ -63,6 +63,24 @@
     // Room yang game-nya belum selesai harus ditinggalkan dulu ("Keluar Room") sebelum buat / gabung room lain
     $mustLeaveFirst = $rememberedRoom && !$rememberedRoom['finished'];
 @endphp
+{{-- Akun (opsional): tanpa akun tetap bisa main --}}
+<div class="d-flex flex-row flex-wrap justify-content-center align-items-center gap-2 mt-3 small" id="accountBar">
+    @if ($account)
+        <i class="bi bi-person-circle fs-5"></i>
+        <span>Masuk sebagai <span class="fw-bold">{{ $account->displayName() }}</span> <span class="text-muted">{{ '@' . $account->username() }}</span></span>
+        @if ($account->isAdmin())
+            <span class="badge text-bg-warning"><i class="bi bi-shield-fill-check pe-1"></i>Admin</span>
+        @endif
+        <form method="POST" action="{{ route('logout') }}" class="m-0">
+            @csrf
+            <button type="submit" class="btn btn-sm btn-outline-secondary"><i class="bi bi-box-arrow-right pe-1"></i>Keluar Akun</button>
+        </form>
+    @else
+        <span class="text-muted">Punya akun?</span>
+        <button type="button" class="btn btn-sm btn-dark" data-bs-toggle="modal" data-bs-target="#loginModal"><i class="bi bi-box-arrow-in-right pe-1"></i>Masuk</button>
+        <button type="button" class="btn btn-sm btn-outline-dark" data-bs-toggle="modal" data-bs-target="#registerModal"><i class="bi bi-person-plus pe-1"></i>Daftar</button>
+    @endif
+</div>
 @if ($rememberedRoom)
     {{-- Room tempat browser ini bergabung (diingat lewat cookie), selama room-nya masih ada --}}
     <div class="row m-0 mt-4 d-flex justify-content-center w-100">
@@ -117,7 +135,7 @@
                         </div>
                         <div>
                             <label class="form-label mb-1" for="createPlayerNameInput">Nama Kamu</label>
-                            <input type="text" class="form-control border-dark-subtle" id="createPlayerNameInput" name="playerName" placeholder="Nama Pemain" maxlength="{{ \App\Services\RoomPlayers::NAME_MAX }}" value="{{ old('playerName') }}" required>
+                            <input type="text" class="form-control border-dark-subtle" id="createPlayerNameInput" name="playerName" placeholder="Nama Pemain" maxlength="{{ \App\Services\RoomPlayers::NAME_MAX }}" value="{{ old('playerName', $account?->displayName()) }}" required>
                         </div>
                         <div>
                             <p class="form-label mb-1">Avatar</p>
@@ -156,7 +174,7 @@
                         </div>
                         <div>
                             <label class="form-label mb-1" for="joinPlayerNameInput">Nama Kamu</label>
-                            <input type="text" class="form-control border-dark-subtle" id="joinPlayerNameInput" name="playerName" placeholder="Nama Pemain" maxlength="{{ \App\Services\RoomPlayers::NAME_MAX }}" value="{{ old('playerName') }}" required>
+                            <input type="text" class="form-control border-dark-subtle" id="joinPlayerNameInput" name="playerName" placeholder="Nama Pemain" maxlength="{{ \App\Services\RoomPlayers::NAME_MAX }}" value="{{ old('playerName', $account?->displayName()) }}" required>
                         </div>
                         <div>
                             <p class="form-label mb-1">Avatar</p>
@@ -175,6 +193,92 @@
         </div>
     </div>
 </div>
+@guest
+<div class="modal fade" id="loginModal" tabindex="-1" aria-labelledby="loginModalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable">
+        <div class="modal-content">
+            <form action="{{ route('login') }}" method="POST" class="d-flex flex-column h-100 overflow-hidden">
+                @csrf
+                <input type="hidden" name="_form" value="login">
+                <div class="modal-header justify-content-center">
+                    <h1 class="modal-title fs-3" id="loginModalLabel">Masuk</h1>
+                </div>
+                <div class="modal-body">
+                    <div class="mx-auto d-flex flex-column gap-3" style="max-width: 24rem;">
+                        <div>
+                            <label class="form-label mb-1" for="loginUsernameInput">Username</label>
+                            <input type="text" class="form-control border-dark-subtle" id="loginUsernameInput" name="username" maxlength="20" autocomplete="username" autocapitalize="none" spellcheck="false" value="{{ old('_form') === 'login' ? old('username') : '' }}" required>
+                        </div>
+                        <div>
+                            <label class="form-label mb-1" for="loginPasswordInput">Password</label>
+                            <input type="password" class="form-control border-dark-subtle" id="loginPasswordInput" name="password" maxlength="72" autocomplete="current-password" required>
+                        </div>
+                        <div class="form-check m-0">
+                            {{-- value="1": $request->boolean() tidak menerima nilai bawaan checkbox ("on") di semua versi --}}
+                            <input class="form-check-input border-dark-subtle" type="checkbox" name="remember" value="1" id="loginRememberInput" @checked(old('_form') !== 'login' || old('remember'))>
+                            <label class="form-check-label" for="loginRememberInput">Ingat saya di browser ini</label>
+                        </div>
+                        <p class="small text-muted m-0 text-center">Belum punya akun? <a href="#" class="link-dark fw-bold" id="loginToRegisterLink">Daftar</a></p>
+                    </div>
+                </div>
+                <div class="modal-footer justify-content-center">
+                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Batal</button>
+                    <button type="submit" class="btn btn-lg btn-dark">Masuk!</button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+<div class="modal fade" id="registerModal" tabindex="-1" aria-labelledby="registerModalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable">
+        <div class="modal-content">
+            <form action="{{ route('register') }}" method="POST" class="d-flex flex-column h-100 overflow-hidden">
+                @csrf
+                <input type="hidden" name="_form" value="register">
+                <div class="modal-header justify-content-center">
+                    <h1 class="modal-title fs-3" id="registerModalLabel">Daftar Akun</h1>
+                </div>
+                <div class="modal-body">
+                    <div class="mx-auto d-flex flex-column gap-3" style="max-width: 26rem;">
+                        <div>
+                            <label class="form-label mb-1" for="registerDisplayNameInput">Nama Tampilan</label>
+                            <input type="text" class="form-control border-dark-subtle" id="registerDisplayNameInput" name="displayName" placeholder="Misal: Budi Rahmadi" maxlength="{{ \App\Services\RoomPlayers::NAME_MAX }}" value="{{ old('_form') === 'register' ? old('displayName') : '' }}" required>
+                            <p class="small text-muted m-0 mt-1">Nama yang tampil di game. Huruf, angka, spasi, - dan _.</p>
+                        </div>
+                        <div>
+                            <label class="form-label mb-1" for="registerUsernameInput">Username</label>
+                            <div class="input-group">
+                                <span class="input-group-text border-dark-subtle">@</span>
+                                <input type="text" class="form-control border-dark-subtle" id="registerUsernameInput" name="username" placeholder="Misal: budi_r" minlength="3" maxlength="20" autocomplete="username" autocapitalize="none" spellcheck="false" value="{{ old('_form') === 'register' ? old('username') : '' }}" required>
+                                <button type="button" class="btn btn-outline-dark" id="usernameRandomButton" title="Saran username acak dari nama tampilan"><i class="bi bi-shuffle pe-1"></i>Acak</button>
+                            </div>
+                            {{-- Saran username dari nama tampilan, klik untuk memakai --}}
+                            <div class="d-flex flex-wrap gap-1 mt-2" id="usernameSuggestions"></div>
+                            <p class="small m-0 mt-1" id="usernameStatus"></p>
+                            <p class="small text-muted m-0 mt-1">Dipakai untuk masuk. Huruf, angka dan _ saja, 3-20 karakter. Huruf besar / kecil tidak dibedakan.</p>
+                        </div>
+                        <div>
+                            <label class="form-label mb-1" for="registerPasswordInput">Password</label>
+                            <input type="password" class="form-control border-dark-subtle" id="registerPasswordInput" name="password" minlength="8" maxlength="72" autocomplete="new-password" required>
+                        </div>
+                        <div>
+                            <label class="form-label mb-1" for="registerPasswordConfirmInput">Ulangi Password</label>
+                            <input type="password" class="form-control border-dark-subtle" id="registerPasswordConfirmInput" name="password_confirmation" minlength="8" maxlength="72" autocomplete="new-password" required>
+                        </div>
+                        <div class="alert alert-warning small m-0 py-2">
+                            <i class="bi bi-exclamation-triangle-fill pe-1"></i>Belum ada fitur lupa password. Simpan username dan password-mu baik-baik.
+                        </div>
+                    </div>
+                </div>
+                <div class="modal-footer justify-content-center">
+                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Batal</button>
+                    <button type="submit" class="btn btn-lg btn-dark">Daftar!</button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+@endguest
 @endpush
 @push('js')
 <script>
@@ -360,6 +464,112 @@
             checkJoinCode();
         });
 
+        // ===== Daftar akun: saran username dan cek username =====
+        const registerUsernameInput = $("#registerUsernameInput");
+        const usernameSuggestions = $("#usernameSuggestions");
+        const usernameStatus = $("#usernameStatus");
+        let usernameTyped = registerUsernameInput.val() !== ''; // diketik sendiri: jangan diisi otomatis lagi
+        let suggestTimer = null;
+        let checkTimer = null;
+        let checkRequest = null;
+
+        function setUsernameStatus(text, className) {
+            usernameStatus.removeClass('text-success text-danger text-muted').addClass(className).text(text);
+        }
+
+        function checkUsername() {
+            const username = registerUsernameInput.val().trim();
+            if (checkRequest) {
+                checkRequest.abort();
+            }
+            if (username === '') {
+                setUsernameStatus('', 'text-muted');
+                return;
+            }
+            checkRequest = $.ajax({
+                type: "GET",
+                url: "{{ route('username-check') }}",
+                data: { username: username },
+                success: function(result) {
+                    setUsernameStatus(result.message, result.available ? 'text-success' : 'text-danger');
+                },
+                error: function(err) {
+                    if (err.statusText !== 'abort') {
+                        setUsernameStatus(err.status === 429 ? 'Terlalu banyak percobaan. Tunggu sebentar.' : '', 'text-danger');
+                    }
+                },
+                complete: function() {
+                    checkRequest = null;
+                }
+            });
+        }
+
+        function useUsername(username) {
+            registerUsernameInput.val(username);
+            checkUsername();
+        }
+
+        // acak = true: tombol "Acak", langsung mengisi username dengan saran pertama
+        function loadSuggestions(acak) {
+            const name = $("#registerDisplayNameInput").val().trim();
+            if (name === '') {
+                usernameSuggestions.empty();
+                if (acak) {
+                    setUsernameStatus('Isi nama tampilan dulu untuk mendapat saran username.', 'text-muted');
+                }
+                return;
+            }
+            $.ajax({
+                type: "GET",
+                url: "{{ route('username-suggestions') }}",
+                data: { name: name, acak: acak ? 1 : 0 },
+                success: function(result) {
+                    const suggestions = result.suggestions || [];
+                    usernameSuggestions.empty();
+                    suggestions.forEach(username => {
+                        usernameSuggestions.append($("<button>").attr('type', 'button')
+                            .addClass("btn btn-sm btn-outline-secondary rounded-pill py-0 username-suggestion")
+                            .text(username));
+                    });
+                    if (suggestions.length && (acak || (!usernameTyped && registerUsernameInput.val() === ''))) {
+                        useUsername(suggestions[0]);
+                    }
+                }
+            });
+        }
+
+        $("#registerDisplayNameInput").on('input', function() {
+            clearTimeout(suggestTimer);
+            suggestTimer = setTimeout(() => loadSuggestions(false), 400);
+        });
+        registerUsernameInput.on('input', function() {
+            usernameTyped = registerUsernameInput.val() !== '';
+            clearTimeout(checkTimer);
+            checkTimer = setTimeout(checkUsername, 400);
+        });
+        $("#usernameRandomButton").on('click', () => loadSuggestions(true));
+        usernameSuggestions.on('click', '.username-suggestion', function() {
+            usernameTyped = true;
+            useUsername($(this).text());
+        });
+
+        $("#loginToRegisterLink").on('click', function(e) {
+            e.preventDefault();
+            $("#loginModal").one('hidden.bs.modal', () => $("#registerModal").modal('show')).modal('hide');
+        });
+        $("#loginModal").on('shown.bs.modal', function() {
+            $(this).find($("#loginUsernameInput").val() === '' ? '#loginUsernameInput' : '#loginPasswordInput').trigger('focus');
+        });
+        $("#registerModal").on('shown.bs.modal', function() {
+            $("#registerDisplayNameInput").trigger('focus');
+            if (registerUsernameInput.val() !== '') {
+                checkUsername();
+            }
+            if ($("#registerDisplayNameInput").val().trim() !== '') {
+                loadSuggestions(false);
+            }
+        });
+
         // ===== Tombol dan modal =====
         startNewButton.on('click', function() {
             startNewGameModal.modal('show');
@@ -424,7 +634,11 @@
             }
         }
 
-        @if ($errors->any() && old('_form') === 'create' && !$mustLeaveFirst)
+        @if ($errors->any() && old('_form') === 'login' && !$account)
+            openModalAfterAlert($("#loginModal"));
+        @elseif ($errors->any() && old('_form') === 'register' && !$account)
+            openModalAfterAlert($("#registerModal"));
+        @elseif ($errors->any() && old('_form') === 'create' && !$mustLeaveFirst)
             openModalAfterAlert(startNewGameModal);
         @elseif ($errors->any() && old('_form') === 'join' && !$mustLeaveFirst)
             openModalAfterAlert(joinRoomModal);

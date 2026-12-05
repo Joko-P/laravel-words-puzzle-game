@@ -50,7 +50,8 @@ class RoomPlayers
         return trim(preg_replace('/\s+/', ' ', (string) $name));
     }
 
-    public static function make(array $room, string $name, string $profilePicID, string $token): array
+    // $userId: akun yang sedang login (lihat UserStore), null untuk tamu
+    public static function make(array $room, string $name, string $profilePicID, string $token, ?string $userId = null): array
     {
         do {
             $id = (string) Str::uuid();
@@ -64,6 +65,7 @@ class RoomPlayers
             'order' => null,
             'tokenHash' => RoomStore::hashToken($token),
             'joinedAt' => now('Asia/Jakarta')->toDateTimeString(),
+            'userId' => $userId,
         ];
     }
 
@@ -158,7 +160,7 @@ class RoomPlayers
     // Satu pemain, tanpa hash token, dengan URL avatar untuk browser ini
     public static function forBrowser(array $player, ?string $hostId): array
     {
-        unset($player['tokenHash']);
+        unset($player['tokenHash'], $player['userId']);
         $player['profilePicPath'] = asset(Emoji::path((string) ($player['profilePicID'] ?? '')) ?? '');
         $player['isHost'] = $hostId !== null && (string) ($player['id'] ?? '') === $hostId;
 

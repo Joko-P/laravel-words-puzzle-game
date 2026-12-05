@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\AuthController;
 use App\Http\Controllers\GameController;
 use App\Http\Controllers\MainController;
 use App\Services\RoomStore;
@@ -12,6 +13,17 @@ Route::get('/continue', [MainController::class, 'continue_game'])->name('continu
 Route::middleware('throttle:30,1')->group(function () {
     Route::post('/join-room', [MainController::class, 'join_room'])->name('join-room');
     Route::get('/room-preview/{roomCode}', [MainController::class, 'room_preview'])->where(['roomCode' => RoomStore::CODE_PATTERN])->name('room-preview');
+});
+
+// Akun (opsional, disimpan sebagai file JSON, lihat UserStore). Login juga dibatasi per username di AuthController.
+Route::middleware('throttle:auth-forms')->group(function () {
+    Route::post('/register', [AuthController::class, 'register'])->name('register');
+    Route::post('/login', [AuthController::class, 'login'])->name('login');
+});
+Route::post('/logout', [AuthController::class, 'logout'])->name('logout');
+Route::middleware('throttle:username-tools')->group(function () {
+    Route::get('/username-suggestions', [AuthController::class, 'username_suggestions'])->name('username-suggestions');
+    Route::get('/username-check', [AuthController::class, 'username_check'])->name('username-check');
 });
 
 // {roomCode} = kode room 6 karakter (lihat RoomStore). Middleware roomAccess memastikan room-nya ada dan browser ini salah satu pemainnya.
