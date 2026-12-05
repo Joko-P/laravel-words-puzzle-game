@@ -123,15 +123,19 @@ storage/app/private/users/usernames/<key>    ← contains the account id; key = 
   - `displayName`: shown in games. It uses the same rules as player names, so it can fill "Nama Kamu" directly.
 - **Uniqueness without a database:** `create()` writes the account file, then claims `usernames/<key>` with `fopen(…, 'x')`, which fails if the file already exists. If the claim loses, the account file is deleted again. So two simultaneous registrations of the same name can't both succeed (tested with 8 parallel processes).
 - Use `UserStore::find()`, `findByUsername()`, `create()` and `mutate()`, never the files directly (the same locking and tmp+rename writes as `RoomStore`). `mutate()` never changes `id` or `username`; renaming would need a new claim.
-- **Admin:** `"role": "admin"` in the account file, set by hand. There's no admin feature yet besides the badge in the main menu.
+- **Admin:** `"role": "admin"` in the account file, set by hand. There's no admin feature yet besides the badge in the header's account dropdown.
 - **Laravel auth:** `config/auth.php` uses the `json-users` driver, registered in `AppServiceProvider`. It's `app/Auth/JsonUserProvider.php`, which returns `app/Auth/JsonUser.php` (not Eloquent; `App\Models\User` is the unused skeleton model). `Auth::user()`, `Auth::attempt()` and "remember me" work as usual; the remember token is stored in the account file.
 - **`AuthController`:**
   - `register` logs in right away, with remember on;
   - `login` is limited to 5 failed attempts per minute per username + IP (`RateLimiter`), with a generic "Username atau password salah.";
-  - `logout` invalidates the session (the `tk_room` cookie is separate, so the player stays in their room);
+  - `logout` invalidates the session (the `tk_room` cookie is separate, so the player stays in their room). It goes back to the page it came from (same-site `Referer` only), so logging out in the lobby or mid-game doesn't leave that page; only from the main menu does it show the "sudah keluar" popup;
   - `username_suggestions` (`UserStore::suggestUsernames()`: `budi_r`, `budi_rahmadi`, `budirahmadi`, `b_rahmadi`, `rahmadi_b`, then patterns with random digits; only free names; `?acak=1` shuffles) and `username_check`.
 
   The forms are the "Masuk" and "Daftar" modals in the main menu (`_form` = `login` / `register` reopens the right modal after an error; passwords are never flashed back).
+- **Header (layout, top right):**
+  - Guests see a "Masuk" button only on the main menu, because the login and register modals live there. Logging in mid-game wouldn't link the room player anyway, since `userId` is set on create/join.
+  - Logged-in users see a default profile picture plus their display name on every page. It opens a dropdown with the name, `@username`, the Admin badge and "Keluar"; future account features go there.
+  - Below `md` (phones), only the icon shows.
 - **Rate limits:** the account routes use the named limiters `auth-forms` (20/min) and `username-tools` (60/min) from `AppServiceProvider`. Plain `throttle:N,1` shares **one counter per IP across every route that uses it** (`join-room` and `room-preview` too), so new throttled routes should use a named limiter with their own key.
 - **Rooms:** a logged-in player's entry gets `userId` (`RoomPlayers::make(..., Auth::id())`, `null` for guests). `forBrowser()` strips it, like `tokenHash`. Nothing reads it yet; it's there for future stats.
 - `storage/app/private/` is git-ignored, so accounts (with password hashes) never reach git.
@@ -200,7 +204,7 @@ storage/app/private/users/usernames/<key>    ← contains the account id; key = 
   - `returnAllLettersAsArray()` returns the guessable characters, A–Z and 0–9. Each round copies it into `availableLetters`.
   - `hintPenalty()`, `hintUnlocksAfterTurn()` and `turnTimeoutPenalty()` read config with no fallback; the defaults live only in `config/game.php`.
 - `config/game.php`: `hint_penalty` (`GAME_HINT_PENALTY`, default 5), `hint_unlocks_after_turn` (`GAME_HINT_UNLOCKS_AFTER_TURN`, default 5), `turn_timeout_penalty` (`GAME_TURN_TIMEOUT_PENALTY`, default 35), `room_idle_hours` (`GAME_ROOM_IDLE_HOURS`, default 24), `room_cleanup_every_minutes` (`GAME_ROOM_CLEANUP_EVERY_MINUTES`, default 10) `poll_interval_ms` (`GAME_POLL_INTERVAL_MS`, default 1000, at least 250) and `player_offline_after_seconds` (`GAME_PLAYER_OFFLINE_AFTER_SECONDS`, default 30; see Presence).
-- Views in `resources/views/`: `layouts/main-layout.blade.php`, with header, rules and credits modals, and `@inject('mainService', …)`. Plus `game-views/{main-menu,lobby,game-screen,game-over-screen}.blade.php`. The front end is Bootstrap 5.3, jQuery 4 and SweetAlert2. Tailwind/Vite are installed but not used.
+- Views in `resources/views/`: `layouts/main-layout.blade.php`, with the header (logo, page title, room name, account), the footer ("Game Rules" on the left, "Credits" on the right, and the `footer-area` section in between, unused so far), the rules and credits modals, and `@inject('mainService', …)`. Plus `game-views/{main-menu,lobby,game-screen,game-over-screen}.blade.php`. The front end is Bootstrap 5.3, jQuery 4 and SweetAlert2. Tailwind/Vite are installed but not used.
 
 ## Game rules (keep the rules modal in sync)
 

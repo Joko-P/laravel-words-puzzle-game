@@ -72,6 +72,37 @@
         .main-content-inner {
             margin-block: auto;
         }
+        /* Akun di kanan atas header */
+        .header-account-toggle {
+            max-width: 100%;
+            border: 1px solid transparent;
+        }
+        .header-account-toggle:hover,
+        .header-account-toggle[aria-expanded="true"] {
+            background-color: var(--bs-light);
+            border-color: var(--bs-border-color);
+        }
+        .header-account {
+            min-width: 0;
+        }
+        .header-account-avatar {
+            display: inline-flex;
+            justify-content: center;
+            align-items: center;
+            flex-shrink: 0;
+            width: 2.25rem;
+            height: 2.25rem;
+            border-radius: 50%;
+            background-color: var(--bs-secondary);
+            color: var(--bs-white);
+            font-size: 1.25rem;
+        }
+        .header-account-name {
+            max-width: 10rem;
+        }
+        .header-account-info {
+            max-width: 16rem;
+        }
         .content-divider {
             align-self: stretch;
             margin-inline: 2rem;
@@ -103,9 +134,37 @@
                     <h4 class="m-0 text-center fw-bold" id="header-screen-title">@yield('page-title')</h4>
                     <p class="m-0 text-center fw-bold" style="cursor: pointer; font-size: 0.875rem; line-height: 1rem;" id="sessionDetailsButton">{{ isset($currentRoom) ? $currentRoom['name'] . ' (' . $currentRoom['code'] . ')' : '-' }}</p>
                 </div>
-                <div class="col-3 col-md-2">
-                    <p class="m-0 p-0 text-end fw-bold text-primary" style="font-size: 0.75rem; cursor: pointer;" onclick="displayCredits();">Credits</p>
-                    <p class="m-0 p-0 text-end fw-bold text-primary" style="font-size: 0.75rem; cursor: pointer;" onclick="displayGameRules();">Game Rules</p>
+                {{-- Akun: tombol Masuk (tamu, hanya di main menu, karena modal login/daftar ada di sana)
+                     atau foto profil + nama yang membuka dropdown (di semua halaman) --}}
+                <div class="col-3 col-md-2 d-flex justify-content-end">
+                    @auth
+                        <div class="dropdown header-account">
+                            <button type="button" class="btn btn-sm d-flex align-items-center gap-2 rounded-pill p-1 pe-md-3 header-account-toggle" data-bs-toggle="dropdown" aria-expanded="false" title="Akun: {{ auth()->user()->displayName() }}">
+                                <span class="header-account-avatar"><i class="bi bi-person-fill"></i></span>
+                                <span class="d-none d-md-inline fw-bold text-truncate header-account-name">{{ auth()->user()->displayName() }}</span>
+                            </button>
+                            <div class="dropdown-menu dropdown-menu-end shadow">
+                                <div class="px-3 py-1 header-account-info">
+                                    <p class="m-0 fw-bold text-truncate">{{ auth()->user()->displayName() }}</p>
+                                    <p class="m-0 small text-muted text-truncate">{{ '@' . auth()->user()->username() }}</p>
+                                    @if (auth()->user()->isAdmin())
+                                        <span class="badge text-bg-warning mt-1"><i class="bi bi-shield-fill-check pe-1"></i>Admin</span>
+                                    @endif
+                                </div>
+                                <hr class="dropdown-divider">
+                                <form method="POST" action="{{ route('logout') }}" class="m-0">
+                                    @csrf
+                                    <button type="submit" class="dropdown-item"><i class="bi bi-box-arrow-right pe-2"></i>Keluar</button>
+                                </form>
+                            </div>
+                        </div>
+                    @else
+                        @if (request()->routeIs('main-menu'))
+                            <button type="button" class="btn btn-dark fw-bold" data-bs-toggle="modal" data-bs-target="#loginModal" title="Masuk atau daftar akun">
+                                <i class="bi bi-box-arrow-in-right"></i><span class="d-none d-md-inline ps-1">Masuk</span>
+                            </button>
+                        @endif
+                    @endauth
                 </div>
             </div>
         </div>
@@ -114,8 +173,12 @@
                 @yield('content')
             </div>
         </div>
-        <div class="w-100 bg-secondary-subtle main-footer-area py-1 px-2 rounded-bottom-4">
-            @yield('footer-area')
+        <div class="w-100 bg-secondary-subtle main-footer-area d-flex align-items-center gap-2 py-1 px-3 rounded-bottom-4">
+            <button type="button" class="btn btn-link btn-sm p-0 fw-bold text-decoration-none flex-shrink-0" onclick="displayGameRules();"><i class="bi bi-book pe-1"></i>Game Rules</button>
+            <div class="flex-grow-1" style="min-width: 0;">
+                @yield('footer-area')
+            </div>
+            <button type="button" class="btn btn-link btn-sm p-0 fw-bold text-decoration-none flex-shrink-0" onclick="displayCredits();"><i class="bi bi-info-circle pe-1"></i>Credits</button>
         </div>
     </div>
     <div class="modal fade" id="sessionDetailsModal" tabindex="-1" aria-labelledby="sessionDetailsModalLabel" aria-hidden="true">

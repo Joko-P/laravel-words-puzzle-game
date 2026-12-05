@@ -115,7 +115,26 @@ class AuthController extends Controller
         $request->session()->invalidate();
         $request->session()->regenerateToken();
 
+        // "Keluar" ada di header semua halaman. Dari halaman room (lobby / game), kembali ke halaman itu
+        // tanpa popup, supaya pemain tidak terlempar keluar dari game atau menutupi popup giliran.
+        $back = $this->sameSitePreviousUrl($request);
+        if ($back !== null && $back !== route('main-menu')) {
+            return redirect()->to($back);
+        }
+
         return redirect()->route('main-menu')->with('success', 'Kamu sudah keluar dari akun.');
+    }
+
+    // Halaman sebelumnya (dari header Referer), hanya kalau masih di situs ini. Selain itu null.
+    private function sameSitePreviousUrl(Request $request): ?string
+    {
+        $previous = (string) $request->headers->get('referer', '');
+        $root = rtrim($request->root(), '/');
+        if ($previous === '' || !($previous === $root || str_starts_with($previous, $root . '/'))) {
+            return null;
+        }
+
+        return rtrim($previous, '/') === $root ? route('main-menu') : $previous;
     }
 
     /**
