@@ -96,7 +96,9 @@
 </div>
 <div class="row m-0 mt-4 gy-2 gy-sm-0 d-flex flex-row justify-content-center align-items-center w-100">
     <div class="col-12 col-sm-6 col-md-4">
-        <button type="button" class="btn btn-lg btn-outline-dark w-100 fw-bold" id="newWordPackBtn" @disabled($mustLeaveFirst)>Unggah Pack Kata!</button>
+        {{-- Kelola pack buatan sendiri (butuh akun, tidak perlu keluar room dulu). Tamu dikembalikan ke sini oleh
+             middleware auth dengan ?login=pack, lalu setelah masuk langsung dibawa ke halaman pack. --}}
+        <a href="{{ route('manage-pack.index') }}" class="btn btn-lg btn-outline-dark w-100 fw-bold" id="newWordPackBtn">Unggah Pack Kata!</a>
     </div>
 </div>
 <div class="row m-0 mt-4 gy-2 gy-sm-0 d-flex flex-row justify-content-center align-items-center w-100">
@@ -195,6 +197,8 @@
                 </div>
                 <div class="modal-body">
                     <div class="mx-auto d-flex flex-column gap-3" style="max-width: 24rem;">
+                        {{-- Alasan diminta masuk (misal dari tombol "Unggah Pack Kata!"), diisi JS --}}
+                        <div class="alert alert-info small py-2 m-0 d-none" id="loginReasonNote"></div>
                         <div>
                             <label class="form-label mb-1" for="loginUsernameInput">Username</label>
                             <input type="text" class="form-control border-dark-subtle" id="loginUsernameInput" name="username" maxlength="20" autocomplete="username" autocapitalize="none" spellcheck="false" value="{{ old('_form') === 'login' ? old('username') : '' }}" required>
@@ -609,6 +613,15 @@
             });
         });
 
+        // Modal Masuk dengan keterangan kenapa harus masuk (hanya untuk tamu)
+        function showLoginWithReason(reason) {
+            $("#loginReasonNote").text(reason).removeClass('d-none');
+            openModalAfterAlert($("#loginModal"));
+        }
+        $("#loginModal").on('hidden.bs.modal', function() {
+            $("#loginReasonNote").addClass('d-none');
+        });
+
         // Buka modal yang tadi di-submit kalau ada error validasi, atau modal gabung dari link undangan (/?join=KODE).
         // Ditunda sampai popup error dari layout tertutup, supaya fokus tidak direbut modal.
         function openModalAfterAlert(modal) {
@@ -632,6 +645,11 @@
             openModalAfterAlert(startNewGameModal);
         @elseif ($errors->any() && old('_form') === 'join' && !$mustLeaveFirst)
             openModalAfterAlert(joinRoomModal);
+        @elseif (!$account && request()->filled('login'))
+            // Dari halaman yang butuh akun (misal /manage-pack); setelah masuk, kembali ke halaman itu
+            showLoginWithReason(@json(request()->query('login') === 'pack'
+                ? 'Masuk dulu ke akunmu untuk membuat dan mengelola pack kata. Belum punya akun? Daftar dulu, gratis.'
+                : 'Masuk dulu ke akunmu untuk membuka halaman itu.'));
         @elseif ($joinCode && !$mustLeaveFirst)
             openModalAfterAlert(joinRoomModal);
         @elseif ($joinCode && $rememberedRoom && $rememberedRoom['code'] !== $joinCode)

@@ -29,6 +29,21 @@ Welp, just like any other Laravel web app.
 5. Don't forget to make the .env files from the .env.example. Make sure to change SESSION_DRIVER to `file`, SESSION_LIFETIME to `300`, and CACHE_STORE to `file`
 6. After that, you can run `php artisan serve` and then access `localhost:8000` on your browser to play
 
+### PHP extensions for player-made packs
+
+Players with an account can make their own word packs ("Unggah Pack Kata!" in the main menu). The images they upload are resized to 512 px and saved as JPG on the server, which needs two PHP extensions:
+
+- `gd`: resizes and converts the images. Without it, packs can still be made, but image upload is turned off.
+- `exif`: turns phone photos the right way up.
+
+Both come with PHP. On Windows, open your `php.ini` (`php --ini` shows where it is), remove the `;` in front of `extension=gd` and `extension=exif`, then restart `php artisan serve`. On Linux, install the `php-gd` package (exif is usually built in).
+
+Known issue: on some Windows builds of PHP 8.5 (seen on 8.5.7, thread-safe), turning on `gd` while OPcache is on makes every page fail with `Cannot instantiate interface RecursiveIterator`. If that happens, also set `opcache.enable=0` in `php.ini`. The game is small enough that it runs fine without OPcache.
+
+### Hiding unverified packs
+
+Every pack a player saves is "Belum Diverifikasi" until an admin checks it. By default every host can still pick these packs (fine when playing with friends). If strangers use your server, set `GAME_HIDE_UNVERIFIED_PACKS=true` in `.env`. Then an unverified pack can only be picked by the player who made it. Packs without `"verified": true` (including hand-written ones) count as unverified too.
+
 ## Another Credits Section
 Here are the credits section for what other components I used to make this game :
 1. [Laravel 13](https://github.com/laravel/laravel)

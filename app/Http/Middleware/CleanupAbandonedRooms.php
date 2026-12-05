@@ -2,6 +2,7 @@
 
 namespace App\Http\Middleware;
 
+use App\Services\PackImages;
 use App\Services\RoomStore;
 use Closure;
 use Illuminate\Http\Request;
@@ -30,6 +31,8 @@ class CleanupAbandonedRooms
 
         try {
             RoomStore::cleanupIfDue();
+            // Gambar pack yang diunggah tapi tidak pernah disimpan (form ditinggal)
+            PackImages::cleanupIfDue();
         } catch (Throwable $e) {
             Log::warning('Pembersihan room gagal: ' . $e->getMessage());
         }

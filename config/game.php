@@ -93,4 +93,23 @@ return [
 
     'player_offline_after_seconds' => (int) env('GAME_PLAYER_OFFLINE_AFTER_SECONDS', 30),
 
+    /*
+    |--------------------------------------------------------------------------
+    | Sembunyikan Pack yang Belum Diverifikasi
+    |--------------------------------------------------------------------------
+    |
+    | Pack buatan pemain (menu "Unggah Pack Kata!") selalu berstatus belum
+    | diverifikasi setiap kali disimpan, sampai admin memverifikasinya.
+    | - false (bawaan): semua pack bisa dipilih host di lobby, dengan label
+    |   "Belum Diverifikasi". Cocok untuk main bareng teman.
+    | - true: pack yang belum diverifikasi hanya bisa dipilih oleh pembuatnya
+    |   sendiri. Cocok kalau server dipakai banyak orang yang tidak saling kenal.
+    | Pack tanpa "verified": true (termasuk pack yang ditulis manual) juga
+    | dianggap belum diverifikasi.
+    | Bisa diubah lewat GAME_HIDE_UNVERIFIED_PACKS di .env.
+    |
+    */
+
+    'hide_unverified_packs' => (bool) env('GAME_HIDE_UNVERIFIED_PACKS', false),
+
 ];

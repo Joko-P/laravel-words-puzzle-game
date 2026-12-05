@@ -25,6 +25,8 @@ php artisan serve
 - Read the real `.env`, not `.env.example`, before saying how anything is configured. The real one uses `SESSION_DRIVER=file`, `CACHE_STORE=file`, `LOG_CHANNEL=daily` (logs go to `storage/logs/laravel-YYYY-MM-DD.log`) and `SESSION_LIFETIME=300`.
 - **The user doesn't keep a config cache.** They run `php artisan config:clear`, so Laravel reads `config/` directly. If `bootstrap/cache/config.php` exists, it's stale: settings missing from it read as null. `MainService` has no fallback defaults (the user's choice), so a stale cache makes hints cost 0 and unlock from turn 1. When a config change "doesn't apply", check for that file first.
 - There are no real tests (only Laravel's example tests). To verify changes, run `php artisan serve`, then drive the flow with `curl` (with a cookie jar) and/or the browser pane.
+- **PHP extensions `gd` and `exif`** are needed for images in player-made packs (see Player-made packs below); the user's php.ini has them commented out unless they enabled them. Don't edit their php.ini. To test images, start the server with an extra ini instead: put `extension=gd`, `extension=exif` and `opcache.enable=0` in a scratchpad `gd.ini` and run `PHP_INI_SCAN_DIR=<that folder> php artisan serve` (`php -d …` flags don't reach the child process `artisan serve` starts).
+- **Known PHP bug on this PC (8.5.7 ZTS, Windows):** with `gd` loaded and OPcache on, every request in the built-in web server fails with `Cannot instantiate interface RecursiveIterator` (from Symfony Finder during boot). The CLI is fine. `opcache.enable=0` fixes it; turning off only the optimizer or JIT doesn't. The README tells users the same.
 
 ## Branches
 
@@ -109,7 +111,7 @@ JSON turns numeric array keys into object keys and back: `roundsData` keys come 
 
 ## Accounts: users are JSON files too (`app/Services/UserStore.php`)
 
-Accounts are optional; guests can still create and join rooms. They exist for player data now and for submitting packs later (planned: packs built server-side from an HTML form, saved in `words-list`, unverified after every create or edit). There is **no password reset** (the user's choice: "just a game").
+Accounts are optional; guests can still create and join rooms. They exist for player data and for player-made packs (see Player-made packs below). There is **no password reset** (the user's choice: "just a game").
 
 ```
 storage/app/private/users/<id>.json          ← one account (pretty-printed; safe to edit by hand, e.g. "role": "admin")
@@ -136,7 +138,8 @@ storage/app/private/users/usernames/<key>    ← contains the account id; key = 
   - Guests see a "Masuk" button only on the main menu, because the login and register modals live there. Logging in mid-game wouldn't link the room player anyway, since `userId` is set on create/join.
   - Logged-in users see a default profile picture plus their display name on every page. It opens a dropdown with the name, `@username`, the Admin badge and "Keluar"; future account features go there.
   - Below `md` (phones), only the icon shows.
-- **Rate limits:** the account routes use the named limiters `auth-forms` (20/min) and `username-tools` (60/min) from `AppServiceProvider`. Plain `throttle:N,1` shares **one counter per IP across every route that uses it** (`join-room` and `room-preview` too), so new throttled routes should use a named limiter with their own key.
+- **Pages that need an account** use the `auth` middleware. Guests are sent to `/?login=pack` (or `?login=1`) by `redirectGuestsTo()` in `bootstrap/app.php`, which opens the login modal with a reason; `login` and `register` then use `redirect()->intended()`, so the player lands on the page they wanted. Logout returns to the previous page only when it's a room page (`/game/…`).
+- **Rate limits:** the account routes use the named limiters `auth-forms` (20/min) and `username-tools` (60/min) from `AppServiceProvider`; the pack routes use `pack-uploads` (120/min) and `pack-saves` (30/min), keyed by account. Plain `throttle:N,1` shares **one counter per IP across every route that uses it** (`join-room` and `room-preview` too), so new throttled routes should use a named limiter with their own key.
 - **Rooms:** a logged-in player's entry gets `userId` (`RoomPlayers::make(..., Auth::id())`, `null` for guests). `forBrowser()` strips it, like `tokenHash`. Nothing reads it yet; it's there for future stats.
 - `storage/app/private/` is git-ignored, so accounts (with password hashes) never reach git.
 
@@ -145,6 +148,7 @@ storage/app/private/users/usernames/<key>    ← contains the account id; key = 
 - `routes/web.php`:
   - menu routes: `/`, `start-new-game`, `join-room`, `room-preview/{code}`, and `continue` (back to the cookie's room). `join-room` and `room-preview` are throttled to 30 per minute;
   - account routes: `register`, `login`, `logout`, `username-suggestions`, `username-check` (see Accounts above);
+  - `manage-pack/…` (route names `manage-pack.*`, behind `auth`): see Player-made packs below;
   - the `game/{roomCode}/…` group (route names `game.*`, `roomCode` constrained to `RoomStore::CODE_PATTERN`) behind the `roomAccess` middleware.
   - `app/Http/Middleware/RoomAccess.php`: the room must exist and the `tk_room` cookie's token must match one of its players. Otherwise it redirects to the main menu with a message (403/404 JSON for AJAX) and, on page loads only, forgets a cookie that points at this room. On success it touches the player's presence file and puts `room` and `playerId` on `$request->attributes` and shares `$currentRoom` (`code`, `name`, `playerId`, `isHost`) with every view. Views build room URLs as `route('game.…', ['roomCode' => $currentRoom['code']])`.
   - `app/Http/Middleware/CleanupAbandonedRooms.php`: see the lazy cleanup above. Both are registered in `bootstrap/app.php`.
@@ -203,7 +207,7 @@ storage/app/private/users/usernames/<key>    ← contains the account id; key = 
 - `app/Services/MainService.php`: helpers.
   - `returnAllLettersAsArray()` returns the guessable characters, A–Z and 0–9. Each round copies it into `availableLetters`.
   - `hintPenalty()`, `hintUnlocksAfterTurn()` and `turnTimeoutPenalty()` read config with no fallback; the defaults live only in `config/game.php`.
-- `config/game.php`: `hint_penalty` (`GAME_HINT_PENALTY`, default 5), `hint_unlocks_after_turn` (`GAME_HINT_UNLOCKS_AFTER_TURN`, default 5), `turn_timeout_penalty` (`GAME_TURN_TIMEOUT_PENALTY`, default 35), `room_idle_hours` (`GAME_ROOM_IDLE_HOURS`, default 24), `room_cleanup_every_minutes` (`GAME_ROOM_CLEANUP_EVERY_MINUTES`, default 10) `poll_interval_ms` (`GAME_POLL_INTERVAL_MS`, default 1000, at least 250) and `player_offline_after_seconds` (`GAME_PLAYER_OFFLINE_AFTER_SECONDS`, default 30; see Presence).
+- `config/game.php`: `hint_penalty` (`GAME_HINT_PENALTY`, default 5), `hint_unlocks_after_turn` (`GAME_HINT_UNLOCKS_AFTER_TURN`, default 5), `turn_timeout_penalty` (`GAME_TURN_TIMEOUT_PENALTY`, default 35), `room_idle_hours` (`GAME_ROOM_IDLE_HOURS`, default 24), `room_cleanup_every_minutes` (`GAME_ROOM_CLEANUP_EVERY_MINUTES`, default 10) `poll_interval_ms` (`GAME_POLL_INTERVAL_MS`, default 1000, at least 250) and `player_offline_after_seconds` (`GAME_PLAYER_OFFLINE_AFTER_SECONDS`, default 30; see Presence) and `hide_unverified_packs` (`GAME_HIDE_UNVERIFIED_PACKS`, default false; see Player-made packs).
 - Views in `resources/views/`: `layouts/main-layout.blade.php`, with the header (logo, page title, room name, account), the footer ("Game Rules" on the left, "Credits" on the right, and the `footer-area` section in between, unused so far), the rules and credits modals, and `@inject('mainService', …)`. Plus `game-views/{main-menu,lobby,game-screen,game-over-screen}.blade.php`. The front end is Bootstrap 5.3, jQuery 4 and SweetAlert2. Tailwind/Vite are installed but not used.
 
 ## Game rules (keep the rules modal in sync)
@@ -235,6 +239,26 @@ storage/app/private/users/usernames/<key>    ← contains the account id; key = 
 - **Leaderboard ties** are sorted by name (A–Z, case-insensitive), not by `order`, since `order` can change every round.
 - **Rounds:** at least 2 players, 1–16 rounds, capped at the number of words available.
 
+## Player-made packs (`/manage-pack`)
+
+Logged-in players make their own packs from "Unggah Pack Kata!" in the main menu: `ManagePackController` with `manage-pack/index.blade.php` ("Pack Kataku": their packs, Edit, Hapus, "Buat Baru!") and `manage-pack/form.blade.php` (create and edit). Admins have no extra rights here.
+
+- **Storage:** a normal pack file in `storage/app/words-list/<pack id>.json`, so it's immediately pickable in the lobby (see `hide_unverified_packs` below). Its images are in `public/images/pack-icons/<pack id>/` and `public/images/words-images/<pack id>/`, with random file names (so a replaced image isn't served from the browser cache). All are git-ignored like the other packs.
+- **Pack id:** `UserPacks::newId()` = slug of the name + 6 random characters (`UserPacks::ID_PATTERN`), fixed at creation. **Word ids are kept across edits** (the form sends each row's id; unknown or duplicate ids get a new UUID), because rooms and the game over summary store `packId` + `wordId`.
+- **Ownership:** every route re-reads the pack and checks `authorId === Auth::id()` (`UserPacks::findOwned()`); hand-written packs have no `authorId`, so nobody can edit them here. Create, update and delete run under a per-account lock (`UserPacks::withUserLock()`, `storage/app/private/pack-locks/`), so the 16-pack limit can't be beaten with parallel requests.
+- **The form posts JSON, not a normal form**, and images are uploaded one at a time as soon as they're picked. A normal multipart form would break on bigger packs because of PHP's `max_file_uploads` (20), `post_max_size` (8 MB) and `max_input_vars` (1000) on the user's PHP, and would lose every picked file on a validation error.
+  - `upload-image`: `PackImages::stage()` checks the file (real image via `getimagesize`, JPG/PNG/WEBP/GIF, max 16 MP, size limit = min(10 MB, php.ini limits)), fixes EXIF rotation, shrinks it to 512 px max, flattens transparency on white, re-encodes as JPG (metadata stripped) and keeps it in `storage/app/private/pack-uploads/<account id>/<token>.jpg`. The browser gets the token and a data-URL preview. The browser also shrinks images to 1024 px before uploading, so big phone photos fit the PHP upload limit.
+  - Saving sends `{"action": "keep" | "upload" | "none", "token"}` per image. `PackImages::publish()` moves used uploads into `public/`; after the pack JSON is written, `PackImages::deleteUnused()` deletes the pack's images that are no longer referenced.
+  - **Uploads that are never saved:** a replaced or removed image is discarded right away (`discard-image`, best effort); the JS ignores the result of an older upload when the image was changed again meanwhile. Leftovers are deleted after 24 h by `PackImages::cleanupIfDue()` (from the `CleanupAbandonedRooms` middleware, at most every 30 min), and each account keeps at most 300 uploads (oldest deleted first). An expired token makes the save fail with "pilih ulang gambarnya" on that row.
+  - If the session expired while the form was open, the JS gets a fresh CSRF token from `manage-pack/csrf-token` ("remember me" logs the player back in) and retries once. It warns before leaving the page with unsaved changes.
+- **Validation** (`PackSubmission::validate()`, errors keyed by form position like `words.3.word` or `words.0.hints.1.penalty`, shown on that row):
+  - name (max 60) and description (max 300) required; tags max 8, each max 20, letters/digits/space/-/_;
+  - 5–200 words; word `[A-Z0-9 ]`, max 48 characters, each part max 16, unique in the pack;
+  - word description max 1000, and `descriptionProblem()` rejects tags other than `b strong i em u s del br a`, attributes on them, links that aren't exactly `<a href='http(s)://…'>`, more than 3 links, `javascript:`/`data:` anywhere, `@` before the host (`https://google.com@evil.com`), IP hosts, `localhost`/`.local`, and punycode (`xn--`) hosts. Display is safe anyway (`formatDescription()` escapes everything else); this catches the obvious cases for the admin;
+  - max 5 hints, each max 200 characters, not containing the whole answer as words, price an integer 0–1000 or empty (= `hint_penalty`).
+- `PackSubmission::build()` rebuilds the JSON from the validated data: `author` (display name at save time), `authorId`, `verified: false`, `iconColor`/`iconBackground` (random from `WordsList::ICON_BACKGROUNDS` at creation, never changed after), `createdAt`/`updatedAt`. Hints without their own price are stored as plain strings.
+- **`hide_unverified_packs`** (config, default false): when on, `WordsList::isHiddenFrom()` hides unverified packs from every host except their maker (`Auth::id()` of the host's browser). Applied to the lobby's pack list, `update_lobby_settings()` and `start_game()`. It also hides hand-written packs without `"verified": true`.
+
 ## Word packs: `storage/app/words-list/*.json`
 
 The file name is the pack id.
@@ -258,7 +282,9 @@ The file name is the pack id.
 - **Pack fields** (all optional except `name` and `words`), normalised by `WordsList::normalizePackMeta()`:
   - `description`: plain text, no HTML (newlines kept), max 300 characters. Shown with `.text()` in the lobby.
   - `author` (max 40); `tags` (max 8, each max 20, duplicates dropped; only used for search).
-  - `verified`: only a real JSON `true` counts (`"true"` as a string doesn't). The verification process itself is a future feature (with the login and contribute system).
+  - `authorId` (player-made packs only): the account id of the maker. The lobby shows that account's current display name, falling back to `author` if the account is gone. `authorId` is never sent to a browser (`summaries()` leaves it out).
+  - `createdAt` / `updatedAt` (player-made packs only), shown in "Pack Kataku".
+  - `verified`: only a real JSON `true` counts (`"true"` as a string doesn't). Saving a player-made pack always sets it to `false`. The admin verification page (`/admin/manage-pack`) is a future feature.
   - `icon`: an image under `public/images/pack-icons/` (checked by `imageUrl($path, 'pack-icons')`). Without it, the icon is the first letter or digit of the name, like Google's default profile picture: `iconColor` on `iconBackground`, both strictly `#RRGGBB`. A missing background is picked from the pack id (always the same per pack); a missing text colour is black or white, whichever reads better.
   - `public/images/pack-icons/.gitignore` ignores every icon except `example-words-pack.*`, like the word images.
 - **Hints** can be plain text (price `hint_penalty`) or `{"text", "penalty"}` with their own price (an integer 0–1000; anything else falls back to `hint_penalty`). `normalizeEntry()` splits them into `hints` (texts) and `hintPenalties` (prices).

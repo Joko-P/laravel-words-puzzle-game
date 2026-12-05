@@ -3,6 +3,8 @@
 use App\Http\Controllers\AuthController;
 use App\Http\Controllers\GameController;
 use App\Http\Controllers\MainController;
+use App\Http\Controllers\ManagePackController;
+use App\Services\UserPacks;
 use App\Services\RoomStore;
 use Illuminate\Support\Facades\Route;
 
@@ -24,6 +26,19 @@ Route::post('/logout', [AuthController::class, 'logout'])->name('logout');
 Route::middleware('throttle:username-tools')->group(function () {
     Route::get('/username-suggestions', [AuthController::class, 'username_suggestions'])->name('username-suggestions');
     Route::get('/username-check', [AuthController::class, 'username_check'])->name('username-check');
+});
+
+// Pack kata buatan pemain ("Unggah Pack Kata!"), harus masuk akun. Tiap akun hanya bisa mengubah pack miliknya sendiri.
+Route::name('manage-pack.')->prefix('manage-pack')->middleware('auth')->group(function () {
+    Route::get('/', [ManagePackController::class, 'index'])->name('index');
+    Route::get('/create', [ManagePackController::class, 'create'])->name('create');
+    Route::get('/csrf-token', [ManagePackController::class, 'csrf_token'])->name('csrf-token');
+    Route::post('/upload-image', [ManagePackController::class, 'upload_image'])->middleware('throttle:pack-uploads')->name('upload-image');
+    Route::post('/discard-image', [ManagePackController::class, 'discard_image'])->middleware('throttle:pack-uploads')->name('discard-image');
+    Route::post('/', [ManagePackController::class, 'store'])->middleware('throttle:pack-saves')->name('store');
+    Route::get('/{packId}/edit', [ManagePackController::class, 'edit'])->where('packId', UserPacks::ID_PATTERN)->name('edit');
+    Route::post('/{packId}/update', [ManagePackController::class, 'update'])->where('packId', UserPacks::ID_PATTERN)->middleware('throttle:pack-saves')->name('update');
+    Route::post('/{packId}/delete', [ManagePackController::class, 'destroy'])->where('packId', UserPacks::ID_PATTERN)->middleware('throttle:pack-saves')->name('delete');
 });
 
 // {roomCode} = kode room 6 karakter (lihat RoomStore). Middleware roomAccess memastikan room-nya ada dan browser ini salah satu pemainnya.

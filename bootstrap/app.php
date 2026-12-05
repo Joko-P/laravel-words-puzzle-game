@@ -17,6 +17,9 @@ return Application::configure(basePath: dirname(__DIR__))
         $middleware->alias([
             'roomAccess' => RoomAccess::class,
         ]);
+        // Halaman yang butuh akun (misal manage-pack): tamu diarahkan ke main menu dengan modal "Masuk" terbuka,
+        // lalu setelah masuk kembali ke halaman tadi (redirect()->intended() di AuthController)
+        $middleware->redirectGuestsTo(fn (Request $request) => route('main-menu', ['login' => $request->is('manage-pack*') ? 'pack' : 1]));
         // Hapus room yang sudah lama ditinggalkan, tanpa cron (lihat RoomStore::cleanupIfDue)
         $middleware->web(append: [
             CleanupAbandonedRooms::class,
