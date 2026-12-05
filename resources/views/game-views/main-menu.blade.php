@@ -63,24 +63,7 @@
     // Room yang game-nya belum selesai harus ditinggalkan dulu ("Keluar Room") sebelum buat / gabung room lain
     $mustLeaveFirst = $rememberedRoom && !$rememberedRoom['finished'];
 @endphp
-{{-- Akun (opsional): tanpa akun tetap bisa main --}}
-<div class="d-flex flex-row flex-wrap justify-content-center align-items-center gap-2 mt-3 small" id="accountBar">
-    @if ($account)
-        <i class="bi bi-person-circle fs-5"></i>
-        <span>Masuk sebagai <span class="fw-bold">{{ $account->displayName() }}</span> <span class="text-muted">{{ '@' . $account->username() }}</span></span>
-        @if ($account->isAdmin())
-            <span class="badge text-bg-warning"><i class="bi bi-shield-fill-check pe-1"></i>Admin</span>
-        @endif
-        <form method="POST" action="{{ route('logout') }}" class="m-0">
-            @csrf
-            <button type="submit" class="btn btn-sm btn-outline-secondary"><i class="bi bi-box-arrow-right pe-1"></i>Keluar Akun</button>
-        </form>
-    @else
-        <span class="text-muted">Punya akun?</span>
-        <button type="button" class="btn btn-sm btn-dark" data-bs-toggle="modal" data-bs-target="#loginModal"><i class="bi bi-box-arrow-in-right pe-1"></i>Masuk</button>
-        <button type="button" class="btn btn-sm btn-outline-dark" data-bs-toggle="modal" data-bs-target="#registerModal"><i class="bi bi-person-plus pe-1"></i>Daftar</button>
-    @endif
-</div>
+{{-- Akun (opsional, tanpa akun tetap bisa main): tombol Masuk / foto profil ada di kanan atas header (layout) --}}
 @if ($rememberedRoom)
     {{-- Room tempat browser ini bergabung (diingat lewat cookie), selama room-nya masih ada --}}
     <div class="row m-0 mt-4 d-flex justify-content-center w-100">
