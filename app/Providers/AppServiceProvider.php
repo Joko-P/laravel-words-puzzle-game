@@ -33,6 +33,7 @@ class AppServiceProvider extends ServiceProvider
         RateLimiter::for('username-tools', fn (Request $request) => Limit::perMinute(60)->by('username-tools|' . $request->ip()));
         // Pack buatan pemain: dihitung per akun (route-nya memang harus masuk akun)
         RateLimiter::for('pack-uploads', fn (Request $request) => Limit::perMinute(120)->by('pack-uploads|' . ($request->user()?->getAuthIdentifier() ?? $request->ip())));
+        RateLimiter::for('pack-previews', fn (Request $request) => Limit::perMinute(120)->by('pack-previews|' . ($request->user()?->getAuthIdentifier() ?? $request->ip())));
         RateLimiter::for('pack-saves', fn (Request $request) => Limit::perMinute(30)->by('pack-saves|' . ($request->user()?->getAuthIdentifier() ?? $request->ip())));
     }
 }

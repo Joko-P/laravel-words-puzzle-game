@@ -38,7 +38,7 @@ Players with an account can make their own word packs ("Unggah Pack Kata!" in th
 
 Both come with PHP. On Windows, open your `php.ini` (`php --ini` shows where it is), remove the `;` in front of `extension=gd` and `extension=exif`, then restart `php artisan serve`. On Linux, install the `php-gd` package (exif is usually built in).
 
-Known issue: on some Windows builds of PHP 8.5 (seen on 8.5.7, thread-safe), turning on `gd` while OPcache is on makes every page fail with `Cannot instantiate interface RecursiveIterator`. If that happens, also set `opcache.enable=0` in `php.ini`. The game is small enough that it runs fine without OPcache.
+If every page fails with `Cannot instantiate interface RecursiveIterator` after turning on `gd` (seen once in a test setup on Windows with PHP 8.5.7; a normal `php.ini` with OPcache on works fine), set `opcache.enable=0` in `php.ini`. The game is small enough to run fine without OPcache.
 
 ### Hiding unverified packs
 

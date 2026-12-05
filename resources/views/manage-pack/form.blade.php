@@ -81,6 +81,11 @@
     .hint-penalty-input {
         max-width: 7.5rem;
     }
+    .desc-preview {
+        min-height: calc(2 * 1.5em + 0.75rem + 2px);
+        cursor: text;
+        overflow-wrap: anywhere;
+    }
 </style>
 @endpush
 @section('content')
@@ -162,7 +167,7 @@
             <ul class="small text-muted ps-3 mb-3">
                 <li>Kata hanya boleh berisi huruf A-Z, angka 0-9 dan spasi, maksimal {{ $limits['wordMax'] }} karakter, dan setiap kata (dipisah spasi) maksimal {{ $limits['wordPartMax'] }} huruf. Minimal {{ $limits['wordsMin'] }} kata, maksimal {{ $limits['wordsMax'] }}.</li>
                 <li>Petunjuk (maksimal {{ $limits['hintsMax'] }}) dibuka berurutan, jadi tulis dari yang paling samar. Harga kosong = harga bawaan ({{ $limits['defaultHintPenalty'] }} poin), 0 = gratis.</li>
-                <li>Deskripsi boleh memakai <code>&lt;b&gt;</code>, <code>&lt;i&gt;</code>, <code>&lt;u&gt;</code>, <code>&lt;s&gt;</code>, <code>&lt;br&gt;</code> dan link <code>&lt;a href='https://...'&gt;teks&lt;/a&gt;</code>.</li>
+                <li>Deskripsi boleh memakai <code>&lt;b&gt;</code>, <code>&lt;i&gt;</code>, <code>&lt;u&gt;</code>, <code>&lt;s&gt;</code>, <code>&lt;br&gt;</code> dan link <code>&lt;a href='https://...'&gt;teks&lt;/a&gt;</code>. Tombol <span class="fw-semibold">Pratinjau</span> menampilkannya persis seperti di ringkasan akhir game.</li>
                 <li>Gambar (opsional) diperkecil otomatis menjadi maksimal {{ $limits['imageSide'] }} px dan disimpan sebagai JPG. Gambar baru benar-benar tersimpan setelah pack disimpan.</li>
             </ul>
             <div class="field-error d-none mb-2" data-error-for="words"></div>
@@ -212,8 +217,16 @@
                         </div>
                     </div>
                     <div>
-                        <label class="small mb-1">Deskripsi <span class="text-muted">(opsional, tampil di ringkasan akhir game)</span></label>
+                        <div class="d-flex flex-row flex-wrap align-items-end gap-1 mb-1">
+                            <label class="small">Deskripsi <span class="text-muted">(opsional, tampil di ringkasan akhir game)</span></label>
+                            <div class="btn-group btn-group-sm ms-auto" role="group" aria-label="Mode deskripsi">
+                                <button type="button" class="btn btn-outline-secondary active desc-edit-button" aria-pressed="true"><i class="bi bi-pencil pe-1"></i>Edit</button>
+                                <button type="button" class="btn btn-outline-secondary desc-preview-button" aria-pressed="false"><i class="bi bi-eye pe-1"></i>Pratinjau</button>
+                            </div>
+                        </div>
                         <textarea class="form-control border-dark-subtle word-desc-input" rows="2"></textarea>
+                        {{-- Diisi HTML dari server (WordsList::formatDescription), sama persis dengan ringkasan game over --}}
+                        <div class="form-control border-dark-subtle d-none desc-preview" title="Klik untuk kembali mengedit"></div>
                         <div class="field-error d-none" data-error="desc"></div>
                     </div>
                     <div>
@@ -252,6 +265,7 @@
             upload: {{ Js::from(route('manage-pack.upload-image')) }},
             discard: {{ Js::from(route('manage-pack.discard-image')) }},
             csrf: {{ Js::from(route('manage-pack.csrf-token')) }},
+            preview: {{ Js::from(route('manage-pack.preview-description')) }},
         };
         let csrfToken = {{ Js::from(csrf_token()) }};
         let dirty = false;
@@ -693,6 +707,63 @@
             });
             row.data('imageSlot', slot);
 
+            // Deskripsi: Edit / Pratinjau. Pratinjau dibuat server, supaya sama persis dengan ringkasan game over
+            // dan masalahnya (tag tidak boleh, link mencurigakan) langsung terlihat sebelum disimpan.
+            const descInput = row.find('.word-desc-input');
+            const descPreview = row.find('.desc-preview');
+            const descError = row.find('[data-error="desc"]');
+            let previewSeq = 0;
+            function setDescMode(preview, focus = true) {
+                row.find('.desc-edit-button').toggleClass('active', !preview).attr('aria-pressed', String(!preview));
+                row.find('.desc-preview-button').toggleClass('active', preview).attr('aria-pressed', String(preview));
+                descInput.toggleClass('d-none', preview);
+                descPreview.toggleClass('d-none', !preview);
+                if (!preview) {
+                    previewSeq++;
+                    if (focus) {
+                        descInput.trigger('focus');
+                    }
+                }
+            }
+            row.data('setDescMode', setDescMode);
+            row.find('.desc-edit-button').on('click', () => setDescMode(false));
+            row.find('.desc-preview-button').on('click', async function() {
+                setDescMode(true);
+                const mySeq = ++previewSeq;
+                descPreview.empty().append(
+                    $("<span>").addClass("spinner-border spinner-border-sm me-2"),
+                    $("<span>").addClass("text-muted").text('Memuat pratinjau...')
+                );
+                try {
+                    const body = new FormData();
+                    body.append('desc', descInput.val());
+                    const result = await request(URLS.preview, { method: 'POST', body });
+                    if (mySeq !== previewSeq) {
+                        return;
+                    }
+                    descPreview.empty();
+                    if (result.html) {
+                        // HTML dari WordsList::formatDescription(): semua sudah di-escape kecuali tag sederhana & link http(s)
+                        descPreview.html(result.html);
+                        descPreview.find('a').attr({ target: '_blank', rel: 'noopener noreferrer' });
+                    } else {
+                        descPreview.append($("<span>").addClass("text-muted fst-italic").text('Belum ada deskripsi.'));
+                    }
+                    showFieldError(descError.text(''), result.problem || '');
+                    descInput.toggleClass('is-invalid', !!result.problem);
+                } catch (error) {
+                    if (mySeq === previewSeq) {
+                        descPreview.empty().append($("<span>").addClass("text-danger").text(error.message));
+                    }
+                }
+            });
+            // Klik di pratinjau = kembali mengedit, kecuali yang diklik link (untuk mengecek link-nya)
+            descPreview.on('click', function(event) {
+                if (!$(event.target).closest('a').length) {
+                    setDescMode(false);
+                }
+            });
+
             // Pack baru: 1 baris petunjuk kosong. Pack lama: petunjuknya sendiri (boleh tidak ada).
             (data ? data.hints : [null]).forEach((hint) => addHintRow(row, hint));
 
@@ -816,6 +887,9 @@
                         target = hint.find(`[data-error="${parts[4]}"]`);
                         input = hint.find(parts[4] === 'penalty' ? '.hint-penalty-input' : '.hint-text-input');
                     } else {
+                        if (parts[2] === 'desc') {
+                            row.data('setDescMode')(false, false);
+                        }
                         target = row.find(`[data-error="${parts[2]}"]`);
                         input = row.find({ word: '.word-input', desc: '.word-desc-input' }[parts[2]] || '.no-input');
                     }

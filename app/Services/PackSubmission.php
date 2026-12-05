@@ -267,6 +267,27 @@ class PackSubmission
     }
 
     /**
+     * Pratinjau deskripsi kata untuk tombol "Pratinjau" di form: dirapikan dan diubah ke HTML persis seperti
+     * di ringkasan game over (WordsList::formatDescription), beserta masalahnya kalau ada (sama dengan saat disimpan).
+     */
+    public static function previewDescription($raw): array
+    {
+        $desc = self::cleanText(self::str($raw));
+
+        $problem = null;
+        if (mb_strlen($desc) > self::WORD_DESC_MAX) {
+            $problem = 'Deskripsi maksimal ' . self::WORD_DESC_MAX . ' karakter.';
+        } elseif ($desc !== '') {
+            $problem = self::descriptionProblem($desc);
+        }
+
+        return [
+            'html' => WordsList::formatDescription(mb_substr($desc, 0, self::WORD_DESC_MAX)),
+            'problem' => $problem,
+        ];
+    }
+
+    /**
      * Cek deskripsi kata yang pasti bermasalah. Tampilannya sendiri sudah aman (WordsList::formatDescription
      * meng-escape semuanya kecuali beberapa tag), jadi ini untuk menolak isian yang jelas-jelas mencurigakan
      * atau tidak akan tampil seperti yang dimaksud. Link tetap perlu dicek admin saat verifikasi.

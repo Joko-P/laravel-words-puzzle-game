@@ -34,6 +34,7 @@ Route::name('manage-pack.')->prefix('manage-pack')->middleware('auth')->group(fu
     Route::get('/create', [ManagePackController::class, 'create'])->name('create');
     Route::get('/csrf-token', [ManagePackController::class, 'csrf_token'])->name('csrf-token');
     Route::post('/upload-image', [ManagePackController::class, 'upload_image'])->middleware('throttle:pack-uploads')->name('upload-image');
+    Route::post('/preview-description', [ManagePackController::class, 'preview_description'])->middleware('throttle:pack-previews')->name('preview-description');
     Route::post('/discard-image', [ManagePackController::class, 'discard_image'])->middleware('throttle:pack-uploads')->name('discard-image');
     Route::post('/', [ManagePackController::class, 'store'])->middleware('throttle:pack-saves')->name('store');
     Route::get('/{packId}/edit', [ManagePackController::class, 'edit'])->where('packId', UserPacks::ID_PATTERN)->name('edit');
