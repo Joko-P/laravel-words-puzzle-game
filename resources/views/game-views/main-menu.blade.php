@@ -93,6 +93,13 @@
     <div class="col-12 col-sm-6 col-md-4">
         <button type="button" class="btn btn-lg btn-outline-dark w-100 fw-bold" id="joinGameBtn" @disabled($mustLeaveFirst)>Gabung Room</button>
     </div>
+</div>
+<div class="row m-0 mt-4 gy-2 gy-sm-0 d-flex flex-row justify-content-center align-items-center w-100">
+    <div class="col-12 col-sm-6 col-md-4">
+        <button type="button" class="btn btn-lg btn-outline-dark w-100 fw-bold" id="newWordPackBtn" @disabled($mustLeaveFirst)>Unggah Pack Kata!</button>
+    </div>
+</div>
+<div class="row m-0 mt-4 gy-2 gy-sm-0 d-flex flex-row justify-content-center align-items-center w-100">
     @if ($mustLeaveFirst)
         <div class="col-12 mt-2">
             <p class="m-0 small text-muted text-center">Keluar dulu dari room di atas untuk membuat atau bergabung ke room lain.</p>

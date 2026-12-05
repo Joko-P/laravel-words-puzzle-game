@@ -276,7 +276,7 @@
                 <div class="modal-header justify-content-center">
                     <h1 class="modal-title fs-3" id="gameRulesModalLabel">Peraturan Game</h1>
                 </div>
-                <div class="modal-body py-3 d-flex flex-column align-items-center justify-content-center">
+                <div class="modal-body py-3 d-flex flex-column align-items-start justify-content-start">
                     <ol class="m-0 w-100">
                         <li>Sistem <span style="font-style: italic;">Scoring</span> :</li>
                         <ul class="m-0 w-100" style="padding-left: 1.25rem;">
