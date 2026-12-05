@@ -115,6 +115,12 @@ class ManagePackController extends Controller
         return response()->json(['success' => true]);
     }
 
+    // Pratinjau deskripsi kata (tombol "Pratinjau" di form), dibuat server supaya sama persis dengan ringkasan game over
+    public function preview_description(Request $request)
+    {
+        return response()->json(PackSubmission::previewDescription($request->input('desc')));
+    }
+
     // Token CSRF baru, kalau sesi habis selagi form terbuka lama (akun tetap masuk lewat "ingat saya")
     public function csrf_token(Request $request)
     {
