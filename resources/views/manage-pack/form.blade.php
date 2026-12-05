@@ -165,10 +165,11 @@
         </div>
         <div class="card-body">
             <ul class="small text-muted ps-3 mb-3">
-                <li>Kata hanya boleh berisi huruf A-Z, angka 0-9 dan spasi, maksimal {{ $limits['wordMax'] }} karakter, dan setiap kata (dipisah spasi) maksimal {{ $limits['wordPartMax'] }} huruf. Minimal {{ $limits['wordsMin'] }} kata, maksimal {{ $limits['wordsMax'] }}.</li>
-                <li>Petunjuk (maksimal {{ $limits['hintsMax'] }}) dibuka berurutan, jadi tulis dari yang paling samar. Harga kosong = harga bawaan ({{ $limits['defaultHintPenalty'] }} poin), 0 = gratis.</li>
-                <li>Deskripsi boleh memakai <code>&lt;b&gt;</code>, <code>&lt;i&gt;</code>, <code>&lt;u&gt;</code>, <code>&lt;s&gt;</code>, <code>&lt;br&gt;</code> dan link <code>&lt;a href='https://...'&gt;teks&lt;/a&gt;</code>. Tombol <span class="fw-semibold">Pratinjau</span> menampilkannya persis seperti di ringkasan akhir game.</li>
-                <li>Gambar (opsional) diperkecil otomatis menjadi maksimal {{ $limits['imageSide'] }} px dan disimpan sebagai JPG. Gambar baru benar-benar tersimpan setelah pack disimpan.</li>
+                <li>Kata hanya boleh berisi huruf A-Z, angka 0-9, dan spasi.<br>Panjang maksimal {{ $limits['wordMax'] }} karakter dan setiap kata (dipisah spasi) maksimal {{ $limits['wordPartMax'] }} huruf.<br>Minimal {{ $limits['wordsMin'] }} kata, maksimal {{ $limits['wordsMax'] }}.</li>
+                <li>Petunjuk (maksimal {{ $limits['hintsMax'] }}) dibuka berurutan, jadi tulis dari yang paling samar.<br>Harga kosong = harga bawaan ({{ $limits['defaultHintPenalty'] }} poin), 0 = gratis.</li>
+                <li>Deskripsi boleh memakai <code>&lt;b&gt;</code>, <code>&lt;i&gt;</code>, <code>&lt;u&gt;</code>, <code>&lt;s&gt;</code>, <code>&lt;br&gt;</code> dan link <code>&lt;a href='https://...'&gt;teks&lt;/a&gt;</code>.</li>
+                <li>Tombol <span class="fw-semibold">Pratinjau</span> menampilkannya persis seperti di ringkasan akhir game.</li>
+                <li>Gambar (opsional) diperkecil otomatis menjadi maksimal {{ $limits['imageSide'] }} px dan disimpan sebagai JPG.</li>
             </ul>
             <div class="field-error d-none mb-2" data-error-for="words"></div>
             <div id="wordRows"></div>
@@ -230,7 +231,7 @@
                         <div class="field-error d-none" data-error="desc"></div>
                     </div>
                     <div>
-                        <div class="small mb-1">Petunjuk <span class="text-muted">(opsional, dari yang paling samar)</span></div>
+                        <div class="small mb-1">Petunjuk <span class="text-muted">(opsional, urut dari yang paling samar)</span></div>
                         <div class="d-flex flex-column gap-1 hint-rows"></div>
                         <div class="field-error d-none" data-error="hints"></div>
                         <button type="button" class="btn btn-sm btn-outline-secondary mt-1 add-hint-button"><i class="bi bi-plus-lg pe-1"></i>Tambah Petunjuk</button>
