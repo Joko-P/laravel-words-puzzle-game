@@ -113,11 +113,11 @@
                     <div class="mx-auto d-flex flex-column gap-3" style="max-width: 36rem;">
                         <div>
                             <label class="form-label mb-1" for="roomNameInput">Nama Room</label>
-                            <input type="text" class="form-control border-dark-subtle" id="roomNameInput" name="roomName" placeholder="Misal: Main Bareng Kantor" maxlength="40" value="{{ old('_form') === 'create' ? old('roomName') : '' }}" required>
+                            <input type="text" class="form-control border-dark-subtle" id="roomNameInput" name="roomName" placeholder="Nama Sesi Permainan" maxlength="40" value="{{ old('_form') === 'create' ? old('roomName') : '' }}" required>
                         </div>
                         <div>
                             <label class="form-label mb-1" for="createPlayerNameInput">Nama Kamu</label>
-                            <input type="text" class="form-control border-dark-subtle" id="createPlayerNameInput" name="playerName" placeholder="Nama yang tampil di game" maxlength="{{ \App\Services\RoomPlayers::NAME_MAX }}" value="{{ old('playerName') }}" required>
+                            <input type="text" class="form-control border-dark-subtle" id="createPlayerNameInput" name="playerName" placeholder="Nama Pemain" maxlength="{{ \App\Services\RoomPlayers::NAME_MAX }}" value="{{ old('playerName') }}" required>
                         </div>
                         <div>
                             <p class="form-label mb-1">Avatar</p>
@@ -156,7 +156,7 @@
                         </div>
                         <div>
                             <label class="form-label mb-1" for="joinPlayerNameInput">Nama Kamu</label>
-                            <input type="text" class="form-control border-dark-subtle" id="joinPlayerNameInput" name="playerName" placeholder="Nama yang tampil di game" maxlength="{{ \App\Services\RoomPlayers::NAME_MAX }}" value="{{ old('playerName') }}" required>
+                            <input type="text" class="form-control border-dark-subtle" id="joinPlayerNameInput" name="playerName" placeholder="Nama Pemain" maxlength="{{ \App\Services\RoomPlayers::NAME_MAX }}" value="{{ old('playerName') }}" required>
                         </div>
                         <div>
                             <p class="form-label mb-1">Avatar</p>
