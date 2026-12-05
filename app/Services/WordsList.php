@@ -43,8 +43,10 @@ class WordsList
     // Pack buatan pemain mendapat salah satunya secara acak saat pertama kali disimpan (lihat UserPacks).
     public const ICON_BACKGROUNDS = ['#0D6EFD', '#6610F2', '#6F42C1', '#D63384', '#DC3545', '#FD7E14', '#198754', '#20C997', '#0DCAF0', '#495057', '#FFC107'];
 
-    // Batas panjang data pack yang tampil di lobby
-    private const DESCRIPTION_MAX = 300;
+    // Batas panjang data pack yang tampil di lobby. Nama dan deskripsi memakai batas form "Unggah Pack Kata!"
+    // (PackSubmission), supaya pack buatan pemain tidak terpotong saat dimuat.
+    private const NAME_MAX = PackSubmission::NAME_MAX;
+    private const DESCRIPTION_MAX = PackSubmission::DESCRIPTION_MAX;
     private const AUTHOR_MAX = 40;
     private const TAG_MAX = 20;
     private const TAGS_MAX = 8;
@@ -323,7 +325,7 @@ class WordsList
             return $value === '' ? null : mb_substr($value, 0, $max);
         };
 
-        $name = $text($pack['name'] ?? null, 60) ?? $id;
+        $name = $text($pack['name'] ?? null, self::NAME_MAX) ?? $id;
 
         // Pack buatan pemain: nama pembuatnya diambil dari akunnya (bisa berubah), "author" hanya cadangan
         $authorId = UserStore::isValidId($pack['authorId'] ?? null) ? $pack['authorId'] : null;

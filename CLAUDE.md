@@ -252,9 +252,9 @@ Logged-in players make their own packs from "Unggah Pack Kata!" in the main menu
   - **Uploads that are never saved:** a replaced or removed image is discarded right away (`discard-image`, best effort); the JS ignores the result of an older upload when the image was changed again meanwhile. Leftovers are deleted after 24 h by `PackImages::cleanupIfDue()` (from the `CleanupAbandonedRooms` middleware, at most every 30 min), and each account keeps at most 300 uploads (oldest deleted first). An expired token makes the save fail with "pilih ulang gambarnya" on that row.
   - If the session expired while the form was open, the JS gets a fresh CSRF token from `manage-pack/csrf-token` ("remember me" logs the player back in) and retries once. It warns before leaving the page with unsaved changes.
 - **Validation** (`PackSubmission::validate()`, errors keyed by form position like `words.3.word` or `words.0.hints.1.penalty`, shown on that row):
-  - name (max 60) and description (max 300) required; tags max 8, each max 20, letters/digits/space/-/_;
+  - name (max 64) and description (max 320) required; tags max 8, each max 18, letters/digits/space/-/_;
   - 5–200 words; word `[A-Z0-9 ]`, max 48 characters, each part max 16, unique in the pack;
-  - word description max 1000, and `descriptionProblem()` rejects tags other than `b strong i em u s del br a`, attributes on them, links that aren't exactly `<a href='http(s)://…'>`, more than 3 links, `javascript:`/`data:` anywhere, `@` before the host (`https://google.com@evil.com`), IP hosts, `localhost`/`.local`, and punycode (`xn--`) hosts. Display is safe anyway (`formatDescription()` escapes everything else); this catches the obvious cases for the admin;
+  - word description max 2048, and `descriptionProblem()` rejects tags other than `b strong i em u s del br a`, attributes on them, links that aren't exactly `<a href='http(s)://…'>`, more than 24 links, `javascript:`/`data:` anywhere, `@` before the host (`https://google.com@evil.com`), IP hosts, `localhost`/`.local`, and punycode (`xn--`) hosts. Display is safe anyway (`formatDescription()` escapes everything else); this catches the obvious cases for the admin;
   - max 5 hints, each max 200 characters, not containing the whole answer as words, price an integer 0–1000 or empty (= `hint_penalty`).
 - **Description preview:** each word's description has an Edit / Pratinjau toggle. Pratinjau posts the text to `preview-description`, which returns `PackSubmission::previewDescription()`: the HTML from `WordsList::formatDescription()` (exactly what the game over summary shows) and the same problem message a save would give. Clicking the preview (but not a link in it) goes back to editing; a description error from a save also switches that row back to Edit.
 - `PackSubmission::build()` rebuilds the JSON from the validated data: `author` (display name at save time), `authorId`, `verified: false`, `iconColor`/`iconBackground` (random from `WordsList::ICON_BACKGROUNDS` at creation, never changed after), `createdAt`/`updatedAt`. Hints without their own price are stored as plain strings.
@@ -281,8 +281,8 @@ The file name is the pack id.
 ```
 
 - **Pack fields** (all optional except `name` and `words`), normalised by `WordsList::normalizePackMeta()`:
-  - `description`: plain text, no HTML (newlines kept), max 300 characters. Shown with `.text()` in the lobby.
-  - `author` (max 40); `tags` (max 8, each max 20, duplicates dropped; only used for search).
+  - `name`: max 64 characters. `description`: plain text, no HTML (newlines kept), max 320 characters. Shown with `.text()` in the lobby. Both caps come from `PackSubmission::NAME_MAX` / `DESCRIPTION_MAX`, so a saved player pack is never cut when it loads.
+  - `author` (max 40); `tags` (max 8, each max 20 when loaded, though the form allows only 18; duplicates dropped; only used for search).
   - `authorId` (player-made packs only): the account id of the maker. The lobby shows that account's current display name, falling back to `author` if the account is gone. `authorId` is never sent to a browser (`summaries()` leaves it out).
   - `createdAt` / `updatedAt` (player-made packs only), shown in "Pack Kataku".
   - `verified`: only a real JSON `true` counts (`"true"` as a string doesn't). Saving a player-made pack always sets it to `false`. The admin verification page (`/admin/manage-pack`) is a future feature.
