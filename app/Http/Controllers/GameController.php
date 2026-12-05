@@ -9,6 +9,7 @@ use App\Services\RoomPlayers;
 use App\Services\RoomStore;
 use App\Services\WordsList;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Validator;
 
 /**
  * Semua data game ada di file room (RoomStore), bukan di session.
@@ -95,18 +96,85 @@ class GameController extends Controller
 
         return view('game-views.lobby', [
             'isHost' => $isHost,
-            // Pilihan pack hanya ditampilkan ke host
-            'words_list' => $isHost ? WordsList::all_list() : [],
+            // Semua pack (tanpa kalimatnya) hanya untuk host, untuk modal "Pilih Pack"
+            'allPacks' => $isHost ? WordsList::summaries() : [],
+            // Pengaturan yang tersimpan di room, supaya host baru (setelah pergantian host) melanjutkan pilihan yang sama
+            'lobbySettings' => $this->lobbySettings($room),
             // Link undangan: membuka main menu dengan form "Gabung Room" yang kodenya sudah terisi
             'inviteUrl' => route('main-menu', ['join' => $room['code']]),
             'pollIntervalMs' => max(250, (int) config('game.poll_interval_ms')),
         ]);
     }
 
-    public function get_words_list()
+    /**
+     * Pengaturan lobby yang dipilih host (pack, jumlah ronde, timer, acak urutan). Disimpan di room supaya semua
+     * pemain bisa melihatnya lewat polling. Saat game dimulai, yang dipakai tetap isi form host (lihat start_game).
+     */
+    private function lobbySettings(array $room): array
     {
-        $lists = WordsList::all();
-        return $lists;
+        $saved = is_array($room['lobbySettings'] ?? null) ? $room['lobbySettings'] : [];
+
+        return [
+            'packs' => array_values(array_filter((array) ($saved['packs'] ?? []), 'is_string')),
+            'rounds' => isset($saved['rounds']) ? (int) $saved['rounds'] : null,
+            'turnTimeLimit' => (int) ($saved['turnTimeLimit'] ?? 0),
+            'shuffleEachRound' => (bool) ($saved['shuffleEachRound'] ?? false),
+        ];
+    }
+
+    // Pengaturan lobby untuk browser: pack-nya berupa data tampilan (nama, deskripsi, ikon), tanpa kalimat
+    private function lobbySettingsForBrowser(array $room): array
+    {
+        $settings = $this->lobbySettings($room);
+        $packs = WordsList::summaries($settings['packs']);
+
+        return [
+            'packs' => $packs,
+            'availableWords' => WordsList::uniqueWordCount(array_column($packs, 'id')),
+        ] + $settings;
+    }
+
+    /**
+     * Host mengubah pengaturan lobby. Pack yang tidak ada (misal file-nya baru dihapus) dibuang diam-diam.
+     */
+    public function update_lobby_settings(Request $request)
+    {
+        // Validator manual, karena error validasi di luar api/* dirender sebagai redirect (lihat bootstrap/app.php)
+        $validator = Validator::make($request->all(), [
+            'packs' => ['nullable', 'array', 'max:100'],
+            'packs.*' => ['string', 'max:100'],
+            'rounds' => ['nullable', 'integer', 'min:1', 'max:16'],
+            'turnTimeLimit' => ['nullable', 'integer', 'min:0', 'max:600'],
+            'shuffleEachRound' => ['nullable', 'boolean'],
+        ]);
+        if ($validator->fails()) {
+            return response()->json(['error' => $validator->errors()->first()], 422);
+        }
+        $validated = $validator->validated();
+
+        $existing = WordsList::all();
+        $packs = array_values(array_unique(array_filter(
+            (array) ($validated['packs'] ?? []),
+            fn ($id) => isset($existing[$id])
+        )));
+
+        return RoomStore::mutate($this->roomCode($request), function (array &$room) use ($request, $validated, $packs) {
+            if (!$this->isHost($request, $room)) {
+                return $this->hostOnlyResponse();
+            }
+            if ($this->gameAlreadyStarted($room)) {
+                return response()->json(['error' => 'Game sudah dimulai!'], 409);
+            }
+
+            $room['lobbySettings'] = [
+                'packs' => $packs,
+                'rounds' => isset($validated['rounds']) ? (int) $validated['rounds'] : null,
+                'turnTimeLimit' => (int) ($validated['turnTimeLimit'] ?? 0),
+                'shuffleEachRound' => (bool) ($validated['shuffleEachRound'] ?? false),
+            ];
+
+            return response()->json(['success' => true, 'settings' => $this->lobbySettingsForBrowser($room)], 200);
+        });
     }
 
     /**
@@ -145,6 +213,7 @@ class GameController extends Controller
             'hostPlayerId' => $room['hostPlayerId'] ?? null,
             'youAreHost' => $this->isHost($request, $room),
             'players' => $players,
+            'settings' => $this->lobbySettingsForBrowser($room),
         ]);
     }
 
@@ -291,6 +360,12 @@ class GameController extends Controller
             $room['playersList'] = $this->shuffle_player_order($room['playersList']); // Shuffle players order
             $room['turnTimeLimit'] = (int) ($validated['batasWaktu'] ?? 0);
             $room['shuffleEachRound'] = (bool) ($validated['acakUrutan'] ?? false);
+            $room['lobbySettings'] = [
+                'packs' => array_values($validated['wordsList']),
+                'rounds' => $roundsAmount,
+                'turnTimeLimit' => $room['turnTimeLimit'],
+                'shuffleEachRound' => $room['shuffleEachRound'],
+            ];
             $room['startTime'] = now('Asia/Jakarta')->toDateTimeString();
 
             // Ronde 1 langsung dibuat, dengan jeda "Bersiap!" sampai semua layar pindah dari lobby (polling)
@@ -322,6 +397,7 @@ class GameController extends Controller
                         'packId' => $id,
                         'word' => $entry['word'],
                         'hints' => $entry['hints'],
+                        'hintPenalties' => $entry['hintPenalties'],
                     ];
                 }
             }
@@ -346,6 +422,8 @@ class GameController extends Controller
             'wordId' => $entry['id'],
             'currentWord' => $entry['word'],
             'hints' => $entry['hints'],
+            // Harga tiap hint dari pack-nya (null = hint_penalty), sejajar dengan hints. Room lama tidak punya ini.
+            'hintPenalties' => is_array($wordEntry) ? array_values((array) ($wordEntry['hintPenalties'] ?? [])) : [],
             'hintsRevealed' => 0,
             'hintLog' => [], // [['turn' => N, 'playerId' => ..., 'penalty' => ...], ...]
             'availableLetters' => $this->mainService->returnAllLettersAsArray(),
@@ -851,13 +929,22 @@ class GameController extends Controller
         return [
             'revealed' => array_slice($hints, 0, $revealed),
             'total' => count($hints),
-            'penalty' => $this->mainService->hintPenalty(),
+            // Harga hint berikutnya (tiap hint bisa punya harga sendiri dari pack-nya)
+            'penalty' => $this->hintPenaltyFor($latestRound, $revealed),
             'unlocks_after_turn' => $unlocksAfterTurn,
             'locked' => $locked,
             'used_this_turn' => $usedThisTurn,
             // Aturan hint-nya saja; giliran siapa dicek terpisah (is_my_turn)
             'can_reveal' => !$latestRound['isAnswered'] && !$locked && !$usedThisTurn && $revealed < count($hints),
         ];
+    }
+
+    // Harga hint ke-($index + 1) di ronde ini: dari pack-nya kalau diisi, selain itu hint_penalty dari config
+    private function hintPenaltyFor(array $round, int $index): int
+    {
+        $penalty = $round['hintPenalties'][$index] ?? null;
+
+        return is_int($penalty) && $penalty >= 0 ? $penalty : $this->mainService->hintPenalty();
     }
 
     // Hint terkunci selama giliran 1 sampai N di ronde ini (turnCount = giliran yang sedang berjalan)
@@ -1015,7 +1102,7 @@ class GameController extends Controller
             $turn = (int) ($currentRound['turnCount'] ?? 1);
 
             // Hint tidak menghabiskan giliran, hanya mengurangi skor pemain yang sedang giliran
-            $penalty = $this->mainService->hintPenalty();
+            $penalty = $this->hintPenaltyFor($currentRound, $revealed);
             $room['roundsData'][$currentRoundNum]['hintsRevealed'] = $revealed + 1;
             $room['roundsData'][$currentRoundNum]['hintLog'][] = [
                 'turn' => $turn,

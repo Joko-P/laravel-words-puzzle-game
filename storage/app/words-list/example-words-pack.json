@@ -1,5 +1,11 @@
 {
     "name": "Alat Tulis Sekolah (Contoh)",
+    "description": "Contoh pack: benda-benda yang biasa ada di tas dan meja sekolah. Cocok untuk mencoba game ini.",
+    "author": "Tebak Kalimat",
+    "verified": true,
+    "tags": ["contoh", "sekolah", "benda"],
+    "iconColor": "#FFFFFF",
+    "iconBackground": "#198754",
     "words": {
         "pensil": {
             "word": "PENSIL",
@@ -8,7 +14,7 @@
             "hints": [
                 "Alat tulis yang bisa diraut",
                 "Isinya grafit, bukan tinta",
-                "Tulisannya bisa dihapus dengan setip"
+                { "text": "Tulisannya bisa dihapus dengan setip", "penalty": 15 }
             ]
         },
         "pulpen": {
@@ -18,7 +24,7 @@
             "hints": [
                 "Tulisannya tidak bisa dihapus dengan setip",
                 "Bisa diklik atau ditutup",
-                "Alat tulis bertinta"
+                { "text": "Alat tulis bertinta", "penalty": 15 }
             ]
         },
         "penghapus": {
