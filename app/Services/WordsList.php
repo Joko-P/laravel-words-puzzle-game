@@ -12,6 +12,7 @@ use Illuminate\Support\Facades\Log;
  *     "name": "Nama Pack",
  *     "description": "Opsional, teks biasa (tanpa HTML), tampil di lobby",
  *     "author": "Opsional, nama pembuat pack",
+ *     "authorId": "Hanya pack buatan pemain: id akun pembuatnya (nama yang tampil diambil dari akunnya)",
  *     "verified": true,
  *     "tags": ["opsional", "untuk pencarian"],
  *     "icon": "Opsional, misal images/pack-icons/<pack id>.png (di folder public/)",
@@ -38,8 +39,9 @@ class WordsList
 {
     protected static string $folder = 'app/words-list';
 
-    // Warna latar ikon huruf kalau pack tidak mengisi iconBackground (dipilih dari id pack, jadi selalu sama)
-    private const ICON_BACKGROUNDS = ['#0D6EFD', '#6610F2', '#6F42C1', '#D63384', '#DC3545', '#FD7E14', '#198754', '#20C997', '#0DCAF0', '#495057', '#FFC107'];
+    // Warna latar ikon huruf kalau pack tidak mengisi iconBackground (dipilih dari id pack, jadi selalu sama).
+    // Pack buatan pemain mendapat salah satunya secara acak saat pertama kali disimpan (lihat UserPacks).
+    public const ICON_BACKGROUNDS = ['#0D6EFD', '#6610F2', '#6F42C1', '#D63384', '#DC3545', '#FD7E14', '#198754', '#20C997', '#0DCAF0', '#495057', '#FFC107'];
 
     // Batas panjang data pack yang tampil di lobby
     private const DESCRIPTION_MAX = 300;
@@ -50,6 +52,15 @@ class WordsList
 
     // Hasil all() untuk request ini, karena semua file pack dibaca dan diparse setiap kali
     private static ?object $cache = null;
+
+    // Nama tampilan pembuat pack per id akun, untuk request ini
+    private static array $authorNames = [];
+
+    // Lupakan cache (setelah pack dibuat / diubah / dihapus di request yang sama)
+    public static function forget(): void
+    {
+        self::$cache = null;
+    }
 
     public static function all(): object
     {
@@ -111,6 +122,7 @@ class WordsList
                 'id' => (string) $id,
                 'name' => $pack['name'],
                 'description' => $pack['description'],
+                // authorId sengaja tidak ikut (id akun tidak dikirim ke browser)
                 'author' => $pack['author'],
                 'verified' => $pack['verified'],
                 'tags' => $pack['tags'],
@@ -137,6 +149,25 @@ class WordsList
         }
 
         return count($words);
+    }
+
+    /**
+     * Apakah pack ini disembunyikan dari pemain ini (lihat game.hide_unverified_packs di config/game.php).
+     * Pack yang belum diverifikasi tetap terlihat oleh pembuatnya sendiri.
+     */
+    public static function isHiddenFrom(array $pack, ?string $userId): bool
+    {
+        if (!config('game.hide_unverified_packs') || $pack['verified']) {
+            return false;
+        }
+
+        return $userId === null || $pack['authorId'] !== $userId;
+    }
+
+    // Id pack yang boleh dipilih pemain ini sebagai host
+    public static function visibleIds(?string $userId): array
+    {
+        return self::all()->reject(fn ($pack) => self::isHiddenFrom($pack, $userId))->keys()->map(fn ($id) => (string) $id)->all();
     }
 
     public static function find(string $id): array
@@ -294,6 +325,10 @@ class WordsList
 
         $name = $text($pack['name'] ?? null, 60) ?? $id;
 
+        // Pack buatan pemain: nama pembuatnya diambil dari akunnya (bisa berubah), "author" hanya cadangan
+        $authorId = UserStore::isValidId($pack['authorId'] ?? null) ? $pack['authorId'] : null;
+        $author = ($authorId !== null ? self::authorName($authorId) : null) ?? $text($pack['author'] ?? null, self::AUTHOR_MAX);
+
         $tags = [];
         foreach ((array) ($pack['tags'] ?? []) as $tag) {
             $tag = $text($tag, self::TAG_MAX);
@@ -305,7 +340,9 @@ class WordsList
         return [
             'name' => $name,
             'description' => $text($pack['description'] ?? null, self::DESCRIPTION_MAX),
-            'author' => $text($pack['author'] ?? null, self::AUTHOR_MAX),
+            'author' => $author !== null ? mb_substr($author, 0, self::AUTHOR_MAX) : null,
+            'authorId' => $authorId,
+            'updatedAt' => $text($pack['updatedAt'] ?? null, 30),
             // Hanya true yang benar-benar boolean ("true" sebagai teks tidak dihitung)
             'verified' => ($pack['verified'] ?? false) === true,
             'tags' => array_slice($tags, 0, self::TAGS_MAX),
@@ -336,8 +373,18 @@ class WordsList
         ];
     }
 
+    private static function authorName(string $userId): ?string
+    {
+        if (!array_key_exists($userId, self::$authorNames)) {
+            $user = UserStore::find($userId);
+            self::$authorNames[$userId] = is_string($user['displayName'] ?? null) ? $user['displayName'] : null;
+        }
+
+        return self::$authorNames[$userId];
+    }
+
     // Kecerahan warna (rumus luminance sRGB sederhana), untuk memilih teks hitam / putih
-    private static function isLightColor(string $hex): bool
+    public static function isLightColor(string $hex): bool
     {
         [$r, $g, $b] = array_map('hexdec', str_split(substr($hex, 1), 2));
 

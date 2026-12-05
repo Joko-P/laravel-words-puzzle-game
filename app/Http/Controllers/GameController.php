@@ -9,6 +9,7 @@ use App\Services\RoomPlayers;
 use App\Services\RoomStore;
 use App\Services\WordsList;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Validator;
 
 /**
@@ -96,8 +97,9 @@ class GameController extends Controller
 
         return view('game-views.lobby', [
             'isHost' => $isHost,
-            // Semua pack (tanpa kalimatnya) hanya untuk host, untuk modal "Pilih Pack"
-            'allPacks' => $isHost ? WordsList::summaries() : [],
+            // Semua pack (tanpa kalimatnya) hanya untuk host, untuk modal "Pilih Pack". Dengan game.hide_unverified_packs,
+            // pack yang belum diverifikasi hanya muncul untuk pembuatnya (akun yang sedang masuk di browser host).
+            'allPacks' => $isHost ? WordsList::summaries(WordsList::visibleIds(Auth::id())) : [],
             // Pengaturan yang tersimpan di room, supaya host baru (setelah pergantian host) melanjutkan pilihan yang sama
             'lobbySettings' => $this->lobbySettings($room),
             // Link undangan: membuka main menu dengan form "Gabung Room" yang kodenya sudah terisi
@@ -135,7 +137,8 @@ class GameController extends Controller
     }
 
     /**
-     * Host mengubah pengaturan lobby. Pack yang tidak ada (misal file-nya baru dihapus) dibuang diam-diam.
+     * Host mengubah pengaturan lobby. Pack yang tidak ada (misal file-nya baru dihapus) atau disembunyikan dari host ini
+     * (game.hide_unverified_packs) dibuang diam-diam.
      */
     public function update_lobby_settings(Request $request)
     {
@@ -155,7 +158,7 @@ class GameController extends Controller
         $existing = WordsList::all();
         $packs = array_values(array_unique(array_filter(
             (array) ($validated['packs'] ?? []),
-            fn ($id) => isset($existing[$id])
+            fn ($id) => isset($existing[$id]) && !WordsList::isHiddenFrom($existing[$id], Auth::id())
         )));
 
         return RoomStore::mutate($this->roomCode($request), function (array &$room) use ($request, $validated, $packs) {
@@ -309,7 +312,7 @@ class GameController extends Controller
                 'string',
                 function ($attribute, $value, $fail) use ($request) {
                     $word = WordsList::find($value);
-                    if (empty($word)) {
+                    if (empty($word) || WordsList::isHiddenFrom($word, Auth::id())) {
                         $fail("Words List tidak ditemukan!");
                     }
                 },

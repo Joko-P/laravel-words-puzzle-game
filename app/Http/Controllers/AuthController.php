@@ -74,7 +74,7 @@ class AuthController extends Controller
         $request->session()->regenerate();
         $this->touchLastLogin($user['id']);
 
-        return redirect()->route('main-menu')->with('success', "Akun {$user['username']} berhasil dibuat. Selamat datang, {$user['displayName']}!");
+        return redirect()->intended(route('main-menu'))->with('success', "Akun {$user['username']} berhasil dibuat. Selamat datang, {$user['displayName']}!");
     }
 
     public function login(Request $request)
@@ -105,7 +105,7 @@ class AuthController extends Controller
         $request->session()->regenerate();
         $this->touchLastLogin(Auth::id());
 
-        return redirect()->route('main-menu')->with('success', 'Selamat datang kembali, ' . Auth::user()->displayName() . '!');
+        return redirect()->intended(route('main-menu'))->with('success', 'Selamat datang kembali, ' . Auth::user()->displayName() . '!');
     }
 
     public function logout(Request $request)
@@ -117,24 +117,22 @@ class AuthController extends Controller
 
         // "Keluar" ada di header semua halaman. Dari halaman room (lobby / game), kembali ke halaman itu
         // tanpa popup, supaya pemain tidak terlempar keluar dari game atau menutupi popup giliran.
-        $back = $this->sameSitePreviousUrl($request);
-        if ($back !== null && $back !== route('main-menu')) {
+        // Halaman lain (misal Pack Kataku, yang butuh akun) kembali ke main menu.
+        $back = $this->previousRoomPage($request);
+        if ($back !== null) {
             return redirect()->to($back);
         }
 
         return redirect()->route('main-menu')->with('success', 'Kamu sudah keluar dari akun.');
     }
 
-    // Halaman sebelumnya (dari header Referer), hanya kalau masih di situs ini. Selain itu null.
-    private function sameSitePreviousUrl(Request $request): ?string
+    // Halaman sebelumnya (dari header Referer), hanya kalau itu halaman room di situs ini. Selain itu null.
+    private function previousRoomPage(Request $request): ?string
     {
         $previous = (string) $request->headers->get('referer', '');
-        $root = rtrim($request->root(), '/');
-        if ($previous === '' || !($previous === $root || str_starts_with($previous, $root . '/'))) {
-            return null;
-        }
+        $roomPrefix = rtrim($request->root(), '/') . '/game/';
 
-        return rtrim($previous, '/') === $root ? route('main-menu') : $previous;
+        return str_starts_with($previous, $roomPrefix) ? $previous : null;
     }
 
     /**

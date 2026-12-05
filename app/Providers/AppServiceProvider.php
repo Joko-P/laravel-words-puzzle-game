@@ -31,5 +31,8 @@ class AppServiceProvider extends ServiceProvider
         // memakai satu hitungan per IP untuk semua route (termasuk join-room), jadi saling menghabiskan jatah.
         RateLimiter::for('auth-forms', fn (Request $request) => Limit::perMinute(20)->by('auth-forms|' . $request->ip()));
         RateLimiter::for('username-tools', fn (Request $request) => Limit::perMinute(60)->by('username-tools|' . $request->ip()));
+        // Pack buatan pemain: dihitung per akun (route-nya memang harus masuk akun)
+        RateLimiter::for('pack-uploads', fn (Request $request) => Limit::perMinute(120)->by('pack-uploads|' . ($request->user()?->getAuthIdentifier() ?? $request->ip())));
+        RateLimiter::for('pack-saves', fn (Request $request) => Limit::perMinute(30)->by('pack-saves|' . ($request->user()?->getAuthIdentifier() ?? $request->ip())));
     }
 }
