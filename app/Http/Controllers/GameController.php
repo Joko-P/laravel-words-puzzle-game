@@ -130,7 +130,7 @@ class GameController extends Controller
             'rounds' => isset($saved['rounds']) ? (int) $saved['rounds'] : null,
             'turnTimeLimit' => (int) ($saved['turnTimeLimit'] ?? 0),
             'shuffleEachRound' => (bool) ($saved['shuffleEachRound'] ?? false),
-            // Toko Item: di lobby bawaannya aktif (beda dengan game yang sudah berjalan tanpa shopEnabled, lihat ShopItems::enabledIn)
+            // Toko: di lobby bawaannya aktif (beda dengan game yang sudah berjalan tanpa shopEnabled, lihat ShopItems::enabledIn)
             'shopEnabled' => (bool) ($saved['shopEnabled'] ?? true),
             'maxItems' => in_array((int) ($saved['maxItems'] ?? 0), ShopItems::maxItemsOptions(), true) ? (int) $saved['maxItems'] : ShopItems::defaultMaxItems(),
         ];
@@ -354,7 +354,7 @@ class GameController extends Controller
                 'nullable',
                 'boolean',
             ],
-            // Toko Item: form mengirim hidden input "0" sebelum checkbox-nya, jadi tidak dicentang = "0"
+            // Toko: form mengirim hidden input "0" sebelum checkbox-nya, jadi tidak dicentang = "0"
             'tokoItem' => [
                 'nullable',
                 'boolean',
@@ -555,7 +555,7 @@ class GameController extends Controller
 
         return view('game-views.game-screen', [
             'pollIntervalMs' => max(250, (int) config('game.poll_interval_ms')),
-            // Katalog Toko Item (nama, deskripsi, harga, ikon), sama untuk semua pemain
+            // Katalog Toko (nama, deskripsi, harga, ikon), sama untuk semua pemain
             'shopCatalog' => ShopItems::catalogForBrowser(),
         ]);
     }
@@ -673,7 +673,7 @@ class GameController extends Controller
             // Saat halaman baru dibuka ($sinceEvent null), event lama tidak dikirim, supaya tidak tampil ulang
             'events' => $sinceEvent === null ? [] : array_values(array_filter($room['events'] ?? [], fn ($event) => (int) $event['id'] > $sinceEvent)),
             'last_event_id' => (int) ($room['eventSeq'] ?? 0),
-            // Toko Item. Isi tas (items) hanya milik browser ini; pemain lain hanya terlihat jumlahnya (itemCount).
+            // Toko. Isi tas (items) hanya milik browser ini; pemain lain hanya terlihat jumlahnya (itemCount).
             'shop' => [
                 'enabled' => ShopItems::enabledIn($room),
                 'max_items' => ShopItems::maxItems($room),
@@ -1305,7 +1305,7 @@ class GameController extends Controller
         });
     }
 
-    // ===== Toko Item (lihat config/shop.php, ShopItems dan ItemEffects) =====
+    // ===== Toko (lihat config/shop.php, ShopItems dan ItemEffects) =====
 
     // Alasan toko tidak bisa dipakai sama sekali sekarang (game belum mulai / sudah selesai / toko mati), atau null
     private function shopRefusal(array $room, string $playerId): ?string
@@ -1317,7 +1317,7 @@ class GameController extends Controller
             return 'Game sudah selesai.';
         }
         if (!ShopItems::enabledIn($room)) {
-            return 'Toko item tidak aktif di game ini.';
+            return 'Toko tidak aktif di game ini.';
         }
         $player = $room['playersList'][$playerId] ?? null;
         if ($player === null || !empty($player['leftAt'])) {
@@ -1931,7 +1931,7 @@ class GameController extends Controller
     {
         $room = $this->roomSnapshot($request);
         $scoreBoard = $this->getScoreLeaderboard(['playersList' => RoomPlayers::listForBrowser($room)]);
-        // Total belanja Toko Item per pemain (rahasia selama game, ditampilkan setelah game selesai)
+        // Total belanja Toko per pemain (rahasia selama game, ditampilkan setelah game selesai)
         $shopEnabled = ShopItems::enabledIn($room);
         foreach ($scoreBoard as $index => $player) {
             $scoreBoard[$index]['spent'] = $shopEnabled ? (int) ($room['playersList'][$player['id']]['spent'] ?? 0) : null;
@@ -2048,7 +2048,7 @@ class GameController extends Controller
                 'value' => $event['value'] ?? null,
                 'correct' => $event['correct'] ?? null,
                 'points' => (int) ($event['points'] ?? 0),
-                // Toko Item: nama item (baris "item"), target, dan efek item pada tebakan / waktu habis
+                // Toko: nama item (baris "item"), target, dan efek item pada tebakan / waktu habis
                 'itemName' => ($event['type'] ?? '') === 'item' ? ShopItems::name((string) ($event['value'] ?? '')) : null,
                 'target' => isset($event['targetId']) ? $playerName($event['targetId']) : null,
                 'by' => isset($event['byPlayerId']) ? $playerName($event['byPlayerId']) : null, // baris 'blocked': yang memblok

@@ -1,11 +1,11 @@
 {{--
-    Laci Toko Item di game screen (di-push ke stack content-overlay layout, jadi menempel di antara header dan footer).
+    Laci Toko di game screen (di-push ke stack content-overlay layout, jadi menempel di antara header dan footer).
     Tertutup: laci di luar sisi kanan, hanya "pembatas buku" Toko / Item yang terlihat. Isinya dibuat oleh JS game screen
     dari katalog (config/shop.php) dan data polling (shop). Tersembunyi seluruhnya kalau toko tidak aktif di game ini.
 --}}
 <div class="shop-drawer d-none" id="shopDrawer">
-    <div class="shop-drawer-tabs" role="tablist" aria-label="Toko Item">
-        <button type="button" class="shop-tab shop-tab-shop" data-shop-tab="shop" role="tab" aria-controls="shopPane" title="Toko Item">
+    <div class="shop-drawer-tabs" role="tablist" aria-label="Toko">
+        <button type="button" class="shop-tab shop-tab-shop" data-shop-tab="shop" role="tab" aria-controls="shopPane" title="Toko">
             <i class="bi bi-shop" aria-hidden="true"></i>
             <span class="shop-tab-label">Toko</span>
         </button>
@@ -18,7 +18,7 @@
     <div class="shop-drawer-panel">
         <div class="shop-drawer-header d-flex flex-row align-items-center gap-2 px-3 py-2 border-bottom">
             <div class="flex-grow-1 min-w-0">
-                <h5 class="m-0 fw-bold" id="shopDrawerTitle">Toko Item</h5>
+                <h5 class="m-0 fw-bold" id="shopDrawerTitle">Toko</h5>
                 <p class="m-0 small text-muted">
                     Poinmu: <b class="text-body" id="shopMyScore">0</b>
                     · Item: <b class="text-body" id="shopHeldCount">0</b>/<span id="shopMaxItems">0</span>

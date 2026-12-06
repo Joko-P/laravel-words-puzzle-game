@@ -177,7 +177,7 @@
         filter: drop-shadow(0 0.1rem 0.1rem rgba(0, 0, 0, 0.4));
     }
 
-    /* ===== Laci Toko Item (partials/shop-drawer) =====
+    /* ===== Laci Toko (partials/shop-drawer) =====
        Menempel di sisi kanan area tengah (lihat .main-content-wrapper di layout). Tertutup = digeser keluar ke kanan,
        hanya tab "pembatas buku" yang terlihat. Lebar maksimal 32rem; di layar sempit sampai tab-nya 2.5rem dari kiri. */
     .shop-drawer{
@@ -1279,7 +1279,7 @@
             }
         });
 
-        // ===== Toko Item =====
+        // ===== Toko =====
         // Katalog dari config/shop.php. Isi tas, skor dan "boleh belanja" datang dari polling (result.shop);
         // harga yang ditampilkan hanya perkiraan, server yang memutuskan harga sebenarnya.
         const shopCatalog = @json($shopCatalog);
@@ -1384,7 +1384,7 @@
                     .attr('aria-selected', open && $(this).attr('data-shop-tab') === shopActiveTab ? 'true' : 'false');
             });
             $(".shop-tab-shop").toggleClass('disabled-look', !shopState.can_buy);
-            $("#shopDrawerTitle").text(shopActiveTab === 'shop' ? 'Toko Item' : 'Item Kamu');
+            $("#shopDrawerTitle").text(shopActiveTab === 'shop' ? 'Toko' : 'Item Kamu');
             $("#shopPane").toggleClass('d-none', shopActiveTab !== 'shop');
             $("#itemsPane").toggleClass('d-none', shopActiveTab !== 'items');
 

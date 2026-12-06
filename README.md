@@ -58,9 +58,9 @@ To make an account an admin, open its file in `storage/app/private/users/<id>.js
 
 Every account can change its display name and password under **Pengaturan** in the same dropdown.
 
-### Toko Item (shop)
+### Toko (shop)
 
-When the host leaves **Toko Item** on (lobby, "Pengaturan Lainnya"), players can spend their points on items while it's not their turn, then use them from the **Item** tab on the right side of the game screen. The host also picks how many items a player may hold (default 3).
+When the host leaves **Toko** on (lobby, "Pengaturan Lainnya"), players can spend their points on items while it's not their turn, then use them from the **Item** tab on the right side of the game screen. The host also picks how many items a player may hold (default 3).
 
 Items include point boosters (Safety Net, Double Point and its cheap knockoff), Half Point to sabotage another player, and turn-order items: Reverse (flip the turn direction), Block (skip the next player), Shuffle (reshuffle the order) and Targeted Block (skip any player's next turn). Reverse, Block and Shuffle can only be used on your own turn, one per turn. There are also two special items for your own turn: Reveal (opens a few random letters, no points, you keep your turn) and Steal (spin a wheel that every player watches, and steal that many points from another player; it ends your turn). The Steal wheel's slices and chances are in `steal_wheel` in `config/shop.php`.
 

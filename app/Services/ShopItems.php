@@ -3,7 +3,7 @@
 namespace App\Services;
 
 /**
- * Katalog Toko Item dari config/shop.php: item, harga, dan data untuk browser.
+ * Katalog Toko dari config/shop.php: item, harga, dan data untuk browser.
  * Efek item di dalam game ada di ItemEffects.
  */
 class ShopItems

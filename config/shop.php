@@ -2,7 +2,7 @@
 
 /*
 |--------------------------------------------------------------------------
-| Toko Item
+| Toko
 |--------------------------------------------------------------------------
 |
 | Item yang bisa dibeli pemain selama game, dengan poin (skor) sebagai uangnya.
@@ -46,7 +46,7 @@ return [
             'price' => 30,
             'use' => 'own_turn',
             'target' => 'self',
-            'description' => 'Arah giliran dibalik. Giliranmu tetap jalan, setelah itu giliran berpindah ke arah sebaliknya. Hanya saat giliranmu, minimal 3 pemain.',
+            'description' => 'Balik arah giliran pemain!',
         ],
 
         'block' => [
@@ -56,7 +56,7 @@ return [
             'price' => 40,
             'use' => 'own_turn',
             'target' => 'self',
-            'description' => 'Giliran pemain berikutnya dilewati. Hanya saat giliranmu.',
+            'description' => 'Giliran pemain berikutnya dilewati.',
         ],
 
         'shuffle' => [
@@ -66,7 +66,7 @@ return [
             'price' => 30,
             'use' => 'own_turn',
             'target' => 'self',
-            'description' => 'Urutan semua pemain diacak ulang (arah giliran kembali normal). Giliranmu tetap jalan. Hanya saat giliranmu, minimal 3 pemain.',
+            'description' => 'Urutan semua pemain diacak ulang.',
         ],
 
         'targeted_block' => [
@@ -76,7 +76,7 @@ return [
             'price' => ['percent' => 25, 'min' => 75],
             'use' => 'any',
             'target' => 'other',
-            'description' => 'Pilih pemain lain: giliran berikutnya dilewati. Bisa dipakai kapan saja. Harga 25% dari poinmu (minimal 75).',
+            'description' => 'Pilih pemain lain untuk blokir gilirannya. Bisa dipakai kapan saja. Harga 25% dari poinmu (minimal 75).',
         ],
 
         'safety_net' => [
@@ -86,27 +86,27 @@ return [
             'price' => 40,
             'use' => 'any',
             'target' => 'self',
-            'description' => 'Tebakan salah di giliranmu tidak mengurangi poin. Berlaku di giliran ini (kalau sedang giliranmu) atau giliranmu berikutnya, lalu hangus, benar atau salah.',
+            'description' => 'Tebakan salah di giliranmu tidak mengurangi poin. Berlaku di giliran ini (kalau sedang giliranmu) atau giliranmu berikutnya.',
         ],
 
         'double_point' => [
             'name' => 'Double Point',
             'group' => 'bonus',
             'icon' => 'images/item-icons/double-point.svg',
-            'price' => 75,
+            'price' => 100,
             'use' => 'any',
             'target' => 'self',
-            'description' => 'Poin tebakan benar di giliranmu jadi 2×. Kalau salah, pengurangannya tetap normal. Hangus setelah giliran itu.',
+            'description' => 'Poin tebakan benar di giliranmu jadi 2×',
         ],
 
         'double_point_kw' => [
-            'name' => 'Double Point KW',
+            'name' => '"Double Point"',
             'group' => 'bonus',
             'icon' => 'images/item-icons/double-point-kw.svg',
             'price' => 35,
             'use' => 'any',
             'target' => 'self',
-            'description' => 'Poin tebakan jadi 2×! Harga miring, kualitas tidak dijamin. *S&K berlaku.',
+            'description' => 'Poin tebakan jadi 2× :)',
         ],
 
         'half_point' => [
@@ -116,7 +116,7 @@ return [
             'price' => 50,
             'use' => 'any',
             'target' => 'other',
-            'description' => 'Pilih pemain lain: poin tebakan benarnya di giliran berikutnya jadi setengah. Pengurangan kalau salah tetap normal.',
+            'description' => 'Buat Pemain lain mendapatkan separuh dari poin tebakan benarnya!',
         ],
 
         'steal' => [
@@ -126,7 +126,7 @@ return [
             'price' => ['percent' => 20, 'min' => 50],
             'use' => 'own_turn',
             'target' => 'other',
-            'description' => 'Pilih pemain lain dan putar roda keberuntungan: poin yang didapat dicuri darinya. Ada 3 bagian 0 poin! Giliranmu langsung selesai. Harga 20% dari poinmu (minimal 50).',
+            'description' => 'Pilih pemain lain untuk kamu curi poinnya! Ketika digunakan, giliranmu langsung selesai. Harga 20% dari poinmu (minimal 50).',
         ],
 
         'reveal' => [

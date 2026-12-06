@@ -190,7 +190,7 @@
                                             <input type="hidden" name="tokoItem" value="0">
                                             <div class="form-check mt-1 mb-0 small text-nowrap">
                                                 <input class="form-check-input border-dark-subtle" type="checkbox" name="tokoItem" value="1" id="tokoItemInput" @checked($initialShop)>
-                                                <label class="form-check-label" for="tokoItemInput" title="Pemain bisa membeli item dengan poin saat bukan gilirannya">Toko Item</label>
+                                                <label class="form-check-label" for="tokoItemInput" title="Pemain bisa membeli item dengan poin saat bukan gilirannya">Toko</label>
                                             </div>
                                             <div class="input-group input-group-sm mt-1" style="max-width: 9rem;" title="Jumlah item yang boleh dipegang sekaligus">
                                                 <span class="input-group-text border-dark-subtle">Maks</span>
@@ -542,7 +542,7 @@
             if (settings.shuffleEachRound) {
                 area.append(badge('bi-shuffle', 'Urutan diacak tiap ronde'));
             }
-            area.append(badge('bi-shop', settings.shopEnabled ? `Toko item (maks ${settings.maxItems} item)` : 'Tanpa toko item'));
+            area.append(badge('bi-shop', settings.shopEnabled ? `Toko (maks ${settings.maxItems} item)` : 'Tanpa toko'));
         }
 
         // Dari polling (semua pemain) dan dari balasan simpan pengaturan (host)

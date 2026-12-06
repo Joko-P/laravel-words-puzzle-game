@@ -86,7 +86,7 @@
 @endif
 @if ($shopEnabled)
 @php
-    // Siapa yang paling boros di Toko Item (rahasia selama game berjalan)
+    // Siapa yang paling boros di Toko (rahasia selama game berjalan)
     $spenders = collect($leaderBoard)->sortByDesc('spent')->values();
 @endphp
 <hr class="content-divider">

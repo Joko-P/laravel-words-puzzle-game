@@ -58,7 +58,7 @@
             overflow-y: auto;
         }
         /* Pembungkus area tengah: ikut menyusut seperti area tengahnya, dan memotong panel yang
-           disembunyikan di luar sisinya (laci Toko Item), supaya halaman tidak bisa digeser ke samping */
+           disembunyikan di luar sisinya (laci Toko), supaya halaman tidak bisa digeser ke samping */
         .main-content-wrapper {
             min-height: 0;
             overflow: hidden;
@@ -152,7 +152,7 @@
                                 <span class="header-account-avatar"><i class="bi bi-person-fill"></i></span>
                                 <span class="d-none d-md-inline fw-bold text-truncate header-account-name">{{ auth()->user()->displayName() }}</span>
                             </button>
-                            <div class="dropdown-menu dropdown-menu-end shadow">
+                            <div class="dropdown-menu dropdown-menu-end shadow" style="z-index: 9999;">
                                 <div class="px-3 py-1 header-account-info">
                                     <p class="m-0 fw-bold text-truncate">{{ auth()->user()->displayName() }}</p>
                                     <p class="m-0 small text-muted text-truncate">{{ '@' . auth()->user()->username() }}</p>
@@ -181,7 +181,7 @@
                 </div>
             </div>
         </div>
-        {{-- Pembungkus area tengah, supaya panel yang menumpuk di atasnya (stack content-overlay, misal laci Toko Item
+        {{-- Pembungkus area tengah, supaya panel yang menumpuk di atasnya (stack content-overlay, misal laci Toko
              di game screen) bisa ditempel di antara header dan footer dengan position: absolute --}}
         <div class="main-content-wrapper w-100 flex-grow-1 d-flex flex-column position-relative">
         @hasSection('full-content')
@@ -344,7 +344,7 @@
                                 Host bisa mengeluarkan pemain dan mengakhiri game lebih awal dari "Detail Room" (klik nama room di atas).
                             </li>
                             <li>
-                                <b>Toko Item</b> (kalau diaktifkan host di "Pengaturan Lainnya"): buka tab <b>Toko</b> di sisi kanan layar game.<br>
+                                <b>Toko</b> (kalau diaktifkan host di "Pengaturan Lainnya"): buka tab <b>Toko</b> di sisi kanan layar game.<br>
                                 Item dibeli dengan <b>poin</b>, dan hanya bisa dibeli <b>saat bukan giliranmu</b>. Jumlah item yang boleh dipegang dibatasi host.<br>
                                 Item di tab <b>Item</b> bisa dipakai kapan saja. Kalau dipakai saat giliranmu, efeknya langsung berlaku di giliran itu; selain itu di giliranmu berikutnya.
                                 Efeknya hangus setelah giliran itu selesai (menebak atau waktu habis), tapi tetap menunggu kalau gilirannya dilewati.<br>

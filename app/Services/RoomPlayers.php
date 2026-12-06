@@ -181,7 +181,7 @@ class RoomPlayers
     }
 
     // Satu pemain, tanpa hash token, dengan URL avatar untuk browser ini.
-    // Isi tas Toko Item (items) dan total belanja (spent) rahasia, yang dikirim hanya jumlah itemnya (itemCount).
+    // Isi tas Toko (items) dan total belanja (spent) rahasia, yang dikirim hanya jumlah itemnya (itemCount).
     public static function forBrowser(array $player, ?string $hostId): array
     {
         $player['itemCount'] = ShopItems::heldCount($player);
