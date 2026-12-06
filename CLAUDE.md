@@ -52,11 +52,12 @@ storage/app/private/rooms/.last-cleanup       ← stamp for the lazy cleanup
 - **One browser = one player in one room.** Creating or joining is refused while the cookie's room still exists, the browser is a player there, and its game isn't finished (`mustLeaveFirst()`). A finished room is simply left behind. To play two players on one PC, use a second browser or a private window.
 - **Joining:**
   - only before Start;
+  - only while the room isn't full: "Buat Room" picks `maxPlayers` from `RoomPlayers::MAX_PLAYERS_OPTIONS` (2, 4, 6, 8, 12, 16, 20, 24; default 8, including the host). `RoomPlayers::isFull()` compares `activeCount()` (players without `leftAt`) with `maxPlayers()`; rooms without the field count as 24;
   - names are unique per room, case-insensitive, `[\w\- ]`, max 20;
   - avatars are unique per room;
   - all checked inside `mutate()`.
 
-  The join form calls `room-preview/{code}` (throttled, like `join-room`) to show the room name and grey out taken avatars. The lobby's invite link is `/?join=CODE`, which opens that form with the code filled in. Its "QR Code" button (every player sees it) shows that same link as a QR code in a SweetAlert, built in the browser by `qrcode-generator` from jsDelivr, the same CDN as Bootstrap. A scanning phone still picks its own name and avatar in the join form. The popup warns when the link's host is localhost.
+  The join form calls `room-preview/{code}` (throttled, like `join-room`) to show the room name, `playerCount`/`maxPlayers` (or "sudah penuh" when `full`) and grey out taken avatars; its "Gabung!" button is disabled for full or started rooms. The lobby shows "Daftar Pemain (n/max)". The lobby's invite link is `/?join=CODE`, which opens that form with the code filled in. Its "QR Code" button (every player sees it) shows that same link as a QR code in a SweetAlert, built in the browser by `qrcode-generator` from jsDelivr, the same CDN as Bootstrap. A scanning phone still picks its own name and avatar in the join form. The popup warns when the link's host is localhost.
 - **Leaving** (`leave_room()`, "Keluar Room" in the lobby, room details and main menu):
   - in the lobby, the player is removed;
   - mid-game, they stay in `playersList` (their score and turn order are still used) but lose `tokenHash` and get `leftAt`. `nextTurnOrder()` skips them, and if it was their turn, the turn passes at once (a `left` entry goes in `turnLog`);
@@ -86,7 +87,7 @@ storage/app/private/rooms/.last-cleanup       ← stamp for the lazy cleanup
 Room keys (the same as the old session game, so the game logic didn't change):
 
 - Room:
-  - `schema` (2), `code`, `roomName` (display only, any characters, max 40, always escaped), `version`, `updatedAt`, `hostPlayerId`
+  - `schema` (2), `code`, `roomName` (display only, any characters, max 40, always escaped), `maxPlayers`, `version`, `updatedAt`, `hostPlayerId`
   - `sessionCreatedAt`, `startTime`, `endTime`
   - `playersList`: `[id => {id, name, profilePicID, score, order, tokenHash, joinedAt, leftAt?, kicked?}]`, in join order (`RoomPlayers` builds entries). `order` is `null` until Start.
   - `kickedTokenHashes`: token hashes of kicked players, only for `RoomAccess`'s message. Never sent to a browser (`screenState()` strips it).
@@ -125,7 +126,11 @@ storage/app/private/users/usernames/<key>    ← contains the account id; key = 
   - `displayName`: shown in games. It uses the same rules as player names, so it can fill "Nama Kamu" directly.
 - **Uniqueness without a database:** `create()` writes the account file, then claims `usernames/<key>` with `fopen(…, 'x')`, which fails if the file already exists. If the claim loses, the account file is deleted again. So two simultaneous registrations of the same name can't both succeed (tested with 8 parallel processes).
 - Use `UserStore::find()`, `findByUsername()`, `create()` and `mutate()`, never the files directly (the same locking and tmp+rename writes as `RoomStore`). `mutate()` never changes `id` or `username`; renaming would need a new claim.
-- **Admin:** `"role": "admin"` in the account file, set by hand. There's no admin feature yet besides the badge in the header's account dropdown.
+- **Admin:** `"role": "admin"` in the account file, set by hand (there's no UI for roles). Admins get the Admin Panel (see below).
+- **Settings** (`/settings`, `AccountController`, "Pengaturan" in the account dropdown): change the display name (same rules as register) and the password (needs the current one). Username can't change. `UserStore::setPassword()` stores the new hash, clears `rememberToken` and sets `passwordChangedAt`, so:
+  - **`LogoutOnPasswordChange`** (web group, placed before `auth` with `prependToPriorityList`) keeps an HMAC of the password hash in the session; when the account's hash changes, that session is logged out *silently* and the request continues as a guest. It doesn't throw like Laravel's `AuthenticateSession`, so a player in a room isn't thrown off the game page; `auth` pages then ask to log in;
+  - the device that changed its own password stays logged in (`Auth::login()` again, with "ingat saya" if it had the cookie, and `LogoutOnPasswordChange::remember()`); every other session and remember cookie stops working.
+  - Password limits are `UserStore::PASSWORD_MIN` / `PASSWORD_MAX` (8 / 72), shared by register, settings and the admin reset.
 - **Laravel auth:** `config/auth.php` uses the `json-users` driver, registered in `AppServiceProvider`. It's `app/Auth/JsonUserProvider.php`, which returns `app/Auth/JsonUser.php` (not Eloquent; `App\Models\User` is the unused skeleton model). `Auth::user()`, `Auth::attempt()` and "remember me" work as usual; the remember token is stored in the account file.
 - **`AuthController`:**
   - `register` logs in right away, with remember on;
@@ -136,7 +141,7 @@ storage/app/private/users/usernames/<key>    ← contains the account id; key = 
   The forms are the "Masuk" and "Daftar" modals in the main menu (`_form` = `login` / `register` reopens the right modal after an error; passwords are never flashed back).
 - **Header (layout, top right):**
   - Guests see a "Masuk" button only on the main menu, because the login and register modals live there. Logging in mid-game wouldn't link the room player anyway, since `userId` is set on create/join.
-  - Logged-in users see a default profile picture plus their display name on every page. It opens a dropdown with the name, `@username`, the Admin badge and "Keluar"; future account features go there.
+  - Logged-in users see a default profile picture plus their display name on every page. It opens a dropdown with the name, `@username`, the Admin badge, "Admin Panel" (admins only), "Pengaturan" and "Keluar"; future account features go there.
   - Below `md` (phones), only the icon shows.
 - **Pages that need an account** use the `auth` middleware. Guests are sent to `/?login=pack` (or `?login=1`) by `redirectGuestsTo()` in `bootstrap/app.php`, which opens the login modal with a reason; `login` and `register` then use `redirect()->intended()`, so the player lands on the page they wanted. Logout returns to the previous page only when it's a room page (`/game/…`).
 - **Rate limits:** the account routes use the named limiters `auth-forms` (20/min) and `username-tools` (60/min) from `AppServiceProvider`; the pack routes use `pack-uploads` (120/min), `pack-previews` (120/min) and `pack-saves` (30/min), keyed by account. Plain `throttle:N,1` shares **one counter per IP across every route that uses it** (`join-room` and `room-preview` too), so new throttled routes should use a named limiter with their own key.
@@ -147,7 +152,8 @@ storage/app/private/users/usernames/<key>    ← contains the account id; key = 
 
 - `routes/web.php`:
   - menu routes: `/`, `start-new-game`, `join-room`, `room-preview/{code}`, and `continue` (back to the cookie's room). `join-room` and `room-preview` are throttled to 30 per minute;
-  - account routes: `register`, `login`, `logout`, `username-suggestions`, `username-check` (see Accounts above);
+  - account routes: `register`, `login`, `logout`, `username-suggestions`, `username-check`, and `settings/…` (`account.*`, behind `auth`; the POSTs use the `auth-forms` limiter) (see Accounts above);
+  - `admin/…` (`admin.*`, behind `auth` + `admin` = `EnsureAdmin`): see Admin Panel below;
   - `manage-pack/…` (route names `manage-pack.*`, behind `auth`): see Player-made packs below;
   - the `game/{roomCode}/…` group (route names `game.*`, `roomCode` constrained to `RoomStore::CODE_PATTERN`) behind the `roomAccess` middleware.
   - `app/Http/Middleware/RoomAccess.php`: the room must exist and the `tk_room` cookie's token must match one of its players. Otherwise it redirects to the main menu with a message (403/404 JSON for AJAX) and, on page loads only, forgets a cookie that points at this room. On success it touches the player's presence file and puts `room` and `playerId` on `$request->attributes` and shares `$currentRoom` (`code`, `name`, `playerId`, `isHost`) with every view. Views build room URLs as `route('game.…', ['roomCode' => $currentRoom['code']])`.
@@ -241,7 +247,7 @@ storage/app/private/users/usernames/<key>    ← contains the account id; key = 
 
 ## Player-made packs (`/manage-pack`)
 
-Logged-in players make their own packs from "Unggah Pack Kata!" in the main menu: `ManagePackController` with `manage-pack/index.blade.php` ("Pack Kataku": their packs, Edit, Hapus, "Buat Baru!") and `manage-pack/form.blade.php` (create and edit). Admins have no extra rights here.
+Logged-in players make their own packs from "Unggah Pack Kata!" in the main menu: `ManagePackController` with `manage-pack/index.blade.php` ("Pack Kataku": their packs, Edit, Hapus, "Buat Baru!") and `manage-pack/form.blade.php` (create and edit). Admins have no extra rights here; they review packs in the Admin Panel.
 
 - **Storage:** a normal pack file in `storage/app/words-list/<pack id>.json`, so it's immediately pickable in the lobby (see `hide_unverified_packs` below). Its images are in `public/images/pack-icons/<pack id>/` and `public/images/words-images/<pack id>/`, with random file names (so a replaced image isn't served from the browser cache). All are git-ignored like the other packs.
 - **Pack id:** `UserPacks::newId()` = slug of the name + 6 random characters (`UserPacks::ID_PATTERN`), fixed at creation. **Word ids are kept across edits** (the form sends each row's id; unknown or duplicate ids get a new UUID), because rooms and the game over summary store `packId` + `wordId`.
@@ -257,8 +263,19 @@ Logged-in players make their own packs from "Unggah Pack Kata!" in the main menu
   - word description max 2048, and `descriptionProblem()` rejects tags other than `b strong i em u s del br a`, attributes on them, links that aren't exactly `<a href='http(s)://…'>`, more than 24 links, `javascript:`/`data:` anywhere, `@` before the host (`https://google.com@evil.com`), IP hosts, `localhost`/`.local`, and punycode (`xn--`) hosts. Display is safe anyway (`formatDescription()` escapes everything else); this catches the obvious cases for the admin;
   - max 5 hints, each max 200 characters, not containing the whole answer as words, price an integer 0–1000 or empty (= `hint_penalty`).
 - **Description preview:** each word's description has an Edit / Pratinjau toggle. Pratinjau posts the text to `preview-description`, which returns `PackSubmission::previewDescription()`: the HTML from `WordsList::formatDescription()` (exactly what the game over summary shows) and the same problem message a save would give. Clicking the preview (but not a link in it) goes back to editing; a description error from a save also switches that row back to Edit.
+- **Hidden packs (rejected by an admin):** "Pack Kataku" shows them with a red border, "Disembunyikan" and the admin's reason, and the form shows the reason at the top. The maker may edit and save; `build()` keeps `hidden`, `hiddenReason` and `hiddenAt`, so the pack stays hidden until an admin shows it again.
 - `PackSubmission::build()` rebuilds the JSON from the validated data: `author` (display name at save time), `authorId`, `verified: false`, `iconColor`/`iconBackground` (random from `WordsList::ICON_BACKGROUNDS` at creation, never changed after), `createdAt`/`updatedAt`. Hints without their own price are stored as plain strings.
-- **`hide_unverified_packs`** (config, default false): when on, `WordsList::isHiddenFrom()` hides unverified packs from every host except their maker (`Auth::id()` of the host's browser). Applied to the lobby's pack list, `update_lobby_settings()` and `start_game()`. It also hides hand-written packs without `"verified": true`.
+- **`hide_unverified_packs`** (config, default false): when on, `WordsList::isHiddenFrom()` also hides unverified packs from every host except their maker (`Auth::id()` of the host's browser). Applied to the lobby's pack list, `update_lobby_settings()` and `start_game()`. It also hides hand-written packs without `"verified": true`.
+
+## Admin Panel (`/admin`)
+
+Only for `"role": "admin"` accounts (`EnsureAdmin` sends others to the main menu with a message). `/admin` goes to `/admin/packs`. Layout: `admin/layout.blade.php` extends the main layout through its `full-content` section (the main layout's content area without the centred inner wrapper; the page manages its own scrolling) and adds a YouTube-style side menu: full width with labels from `lg`, collapsible to an icon rail with ☰ (remembered in `localStorage` `adminNavMini`), always the icon rail on `md`, and an offcanvas opened by ☰ on phones. Menu items: Packs, Users, Main Menu.
+
+- **Packs** (`AdminPackController`, `AdminPacks` service): every `*.json` in `words-list/`, including hand-written packs and broken files (`broken` = why the game skips it). Filters (Semua / Belum Diverifikasi / Terverifikasi / Disembunyikan / Rusak) and search run in the browser and are kept in the URL (`?status=`, `?q=`). The detail page (`/admin/packs/{packId}`, `packId` matches `UserPacks::FILE_ID_PATTERN`) shows everything unspoilered: icon, name, description, tags, maker, every word with its image, hints with prices, the description as the game shows it plus a plain list of its link URLs, and how many entries the game skips.
+  - Actions (POST, redirect back with a flash): `verify` (also un-hides), `unverify`, `hide` (reason required; also sets `verified: false`; "Ubah Alasan" re-saves the reason), `unhide`, `delete` (the JSON file, `images/words-images/<id>/`, `images/pack-icons/<id>/` and `images/pack-icons/<id>.*`; no message to the maker). Broken files can only be deleted.
+  - `AdminPacks::update()` re-reads the file with `json_decode` **without** assoc (objects stay objects, so old-format lists and `{}` keep their shape), changes only the status fields and writes it with `UserPacks::writeJson()` (4-space pretty print). It runs under `UserPacks::withLock(UserPacks::lockKeyFor($rawPack))`: the maker's account lock for player packs (the same lock as their own saves), `MANUAL_LOCK` for hand-written ones.
+  - "Sudah diubah pembuat" shows when a hidden pack's `updatedAt` is after `hiddenAt`.
+- **Users** (`AdminUserController`): every account (`UserStore::all()`), with created / last login dates and pack count (links to the pack list filtered by `@username`). "Ganti Password" sets a new password for a non-admin account through `UserStore::setPassword()`, which logs out all its devices. Admins can't reset other admins; their own password is changed in Pengaturan.
 
 ## Word packs: `storage/app/words-list/*.json`
 
@@ -285,7 +302,8 @@ The file name is the pack id.
   - `author` (max 40); `tags` (max 8, each max 20 when loaded, though the form allows only 18; duplicates dropped; only used for search).
   - `authorId` (player-made packs only): the account id of the maker. The lobby shows that account's current display name, falling back to `author` if the account is gone. `authorId` is never sent to a browser (`summaries()` leaves it out).
   - `createdAt` / `updatedAt` (player-made packs only), shown in "Pack Kataku".
-  - `verified`: only a real JSON `true` counts (`"true"` as a string doesn't). Saving a player-made pack always sets it to `false`. The admin verification page (`/admin/manage-pack`) is a future feature.
+  - `verified`: only a real JSON `true` counts (`"true"` as a string doesn't). Saving a player-made pack always sets it to `false`. Admins set it in the Admin Panel.
+  - `hidden` (only real `true`), `hiddenReason` (plain text, max `WordsList::HIDDEN_REASON_MAX` = 500), `hiddenAt`: set by the Admin Panel. A hidden pack can't be picked by anyone, the maker included (`isHiddenFrom()`; also dropped from the lobby's selected packs by `lobbySettingsForBrowser()`, and refused at Start). Games already running keep their words.
   - `icon`: an image under `public/images/pack-icons/` (checked by `imageUrl($path, 'pack-icons')`). Without it, the icon is the first letter or digit of the name, like Google's default profile picture: `iconColor` on `iconBackground`, both strictly `#RRGGBB`. A missing background is picked from the pack id (always the same per pack); a missing text colour is black or white, whichever reads better.
   - `public/images/pack-icons/.gitignore` ignores every icon except `example-words-pack.*`, like the word images.
 - **Hints** can be plain text (price `hint_penalty`) or `{"text", "penalty"}` with their own price (an integer 0–1000; anything else falls back to `hint_penalty`). `normalizeEntry()` splits them into `hints` (texts) and `hintPenalties` (prices).
@@ -314,4 +332,6 @@ The file name is the pack id.
   - The game screen's letter boxes and keys shrink to fit.
   - The bottom row is 2/4/1/5 columns from `md` up, and stacks below that.
   - Don't use `vw-100` or `100vw` widths: they cause sideways scrolling.
+- **Never echo `{{ }}` inside a JS template string (`` `...` ``).** Blade escapes HTML, not `${...}`, so a room or pack name like `${...}` would run as code. The layout's error / success popups get their messages with `@json()` and insert them with `.text()`; do the same for any flash text.
+- Read `data-*` attributes with `.attr('data-x')`, not `.data('x')`: jQuery's `.data()` turns number-like strings (a username like `007`) into numbers.
 - In new JS, put user and pack text into the page with `.text()`, not into HTML strings. Hints already do this. Older code still builds HTML strings with player names, which are limited to `[\w\- ]` by validation.

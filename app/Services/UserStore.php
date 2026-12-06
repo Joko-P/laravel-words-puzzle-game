@@ -23,6 +23,8 @@ class UserStore
 {
     public const ID_PATTERN = 'u_[a-z0-9]{10}';
     public const USERNAME_PATTERN = '[A-Za-z0-9_]{3,20}';
+    public const PASSWORD_MIN = 8;
+    public const PASSWORD_MAX = 72; // batas bcrypt
 
     // Username yang tidak boleh dipakai pemain (dibandingkan dalam huruf kecil)
     public const RESERVED_USERNAMES = [
@@ -167,6 +169,38 @@ class UserStore
     public static function isAdmin(array $user): bool
     {
         return ($user['role'] ?? 'user') === 'admin';
+    }
+
+    /**
+     * Ganti password akun. rememberToken ikut dikosongkan, jadi "ingat saya" di semua perangkat tidak berlaku lagi,
+     * dan sesi lain keluar sendiri di request berikutnya (lihat LogoutOnPasswordChange).
+     * Hasilnya data akun yang baru, atau null kalau akunnya tidak ada.
+     */
+    public static function setPassword($id, string $passwordHash): ?array
+    {
+        return self::mutate($id, function (array &$user) use ($passwordHash) {
+            $user['passwordHash'] = $passwordHash;
+            $user['rememberToken'] = null;
+            $user['passwordChangedAt'] = now('Asia/Jakarta')->toDateTimeString();
+            return $user;
+        });
+    }
+
+    /**
+     * Semua akun (untuk halaman admin), urut nama tampilan. File akun yang rusak dilewati.
+     */
+    public static function all(): array
+    {
+        $users = [];
+        foreach (glob(self::root() . DIRECTORY_SEPARATOR . '*.json') ?: [] as $file) {
+            $user = self::find(pathinfo($file, PATHINFO_FILENAME));
+            if ($user !== null) {
+                $users[$user['id']] = $user;
+            }
+        }
+        uasort($users, fn ($a, $b) => strcasecmp((string) ($a['displayName'] ?? ''), (string) ($b['displayName'] ?? '')));
+
+        return $users;
     }
 
     // ===== Saran username dari nama tampilan =====

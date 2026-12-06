@@ -51,6 +51,8 @@ class WordsList
     private const TAG_MAX = 20;
     private const TAGS_MAX = 8;
     private const HINT_PENALTY_MAX = 1000;
+    // Alasan admin menyembunyikan pack (lihat "hidden" di normalizePackMeta)
+    public const HIDDEN_REASON_MAX = 500;
 
     // Hasil all() untuk request ini, karena semua file pack dibaca dan diparse setiap kali
     private static ?object $cache = null;
@@ -154,11 +156,15 @@ class WordsList
     }
 
     /**
-     * Apakah pack ini disembunyikan dari pemain ini (lihat game.hide_unverified_packs di config/game.php).
-     * Pack yang belum diverifikasi tetap terlihat oleh pembuatnya sendiri.
+     * Apakah pack ini tidak boleh dipilih pemain ini sebagai host.
+     * - Pack yang disembunyikan admin ("hidden") tidak bisa dipilih siapa pun, termasuk pembuatnya.
+     * - Dengan game.hide_unverified_packs (config/game.php), pack yang belum diverifikasi hanya terlihat oleh pembuatnya.
      */
     public static function isHiddenFrom(array $pack, ?string $userId): bool
     {
+        if ($pack['hidden'] ?? false) {
+            return true;
+        }
         if (!config('game.hide_unverified_packs') || $pack['verified']) {
             return false;
         }
@@ -347,6 +353,11 @@ class WordsList
             'updatedAt' => $text($pack['updatedAt'] ?? null, 30),
             // Hanya true yang benar-benar boolean ("true" sebagai teks tidak dihitung)
             'verified' => ($pack['verified'] ?? false) === true,
+            // Disembunyikan admin (ditolak): tidak bisa dipilih siapa pun di lobby. Pembuatnya melihat alasannya
+            // di Pack Kataku dan boleh memperbaikinya; hanya admin yang bisa menampilkannya lagi.
+            'hidden' => ($pack['hidden'] ?? false) === true,
+            'hiddenReason' => $text($pack['hiddenReason'] ?? null, self::HIDDEN_REASON_MAX),
+            'hiddenAt' => $text($pack['hiddenAt'] ?? null, 30),
             'tags' => array_slice($tags, 0, self::TAGS_MAX),
             'icon' => self::packIcon($pack, $id, $name),
         ];

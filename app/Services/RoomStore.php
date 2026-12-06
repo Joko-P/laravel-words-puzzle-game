@@ -46,8 +46,9 @@ class RoomStore
      * Buat room baru dan kembalikan kodenya. mkdir() gagal kalau foldernya sudah ada,
      * jadi dua room tidak mungkin mendapat kode yang sama walaupun dibuat bersamaan.
      * $makeHost(array $room) membuat entry pemain host (lihat RoomPlayers::make), yang langsung jadi pemain pertama.
+     * $maxPlayers: jumlah pemain maksimal (lihat RoomPlayers::MAX_PLAYERS_OPTIONS).
      */
-    public static function create(string $roomName, callable $makeHost): string
+    public static function create(string $roomName, callable $makeHost, int $maxPlayers = RoomPlayers::MAX_PLAYERS_LIMIT): string
     {
         $base = self::baseDir();
         if (!is_dir($base)) {
@@ -65,6 +66,7 @@ class RoomStore
                 'schema' => self::SCHEMA,
                 'code' => $code,
                 'roomName' => $roomName,
+                'maxPlayers' => $maxPlayers,
                 'version' => 1,
                 'hostPlayerId' => null,
                 'sessionCreatedAt' => $now,
