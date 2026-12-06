@@ -16,6 +16,9 @@ class ShopItems
     // Item yang memakai slot "buff" pemain (hanya 1 yang boleh aktif sekaligus)
     public const BUFF_ITEMS = ['safety_net', 'double_point', 'double_point_kw'];
 
+    // Item urutan giliran: hanya saat giliran sendiri, dan maksimal 1 per giliran (Targeted Block tidak termasuk)
+    public const TURN_ITEMS = ['reverse', 'block', 'shuffle'];
+
     /**
      * Semua item yang valid, key => data yang sudah dirapikan. Item dengan key yang efeknya belum ada di kode,
      * atau dengan data yang tidak lengkap, dilewati.

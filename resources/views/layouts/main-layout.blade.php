@@ -349,11 +349,15 @@
                                 Efeknya hangus setelah giliran itu selesai (menebak atau waktu habis), tapi tetap menunggu kalau gilirannya dilewati.<br>
                                 Hanya 1 item penambah poin (Safety Net / Double Point) yang bisa aktif sekaligus, dan setiap pemain hanya bisa terkena 1 Half Point sekaligus.
                                 Item yang tidak bisa dipakai tidak berkurang.<br>
+                                Item <b>giliran</b> (Reverse, Block, Shuffle) hanya bisa dipakai saat giliranmu, maksimal 1 per giliran. Reverse membalik arah giliran,
+                                Shuffle mengacak ulang urutan pemain (keduanya minimal 3 pemain), dan Block melewati giliran pemain berikutnya.
+                                Targeted Block melewati giliran berikutnya pemain yang kamu pilih, kapan saja. Setiap pemain hanya bisa terkena 1 blok sekaligus,
+                                dan giliran yang diblok tetap dihitung sebagai giliran (tanpa pengurangan poin).<br>
                                 Isi tas pemain lain rahasia, hanya jumlahnya yang terlihat (angka merah di avatar). Setiap item yang dipakai diumumkan ke semua pemain.
                             </li>
                             <li>
                                 <b>Jika "Acak Urutan Tiap Ronde" dicentang</b> (di "Pengaturan Lainnya" saat lobby), urutan giliran diacak ulang setiap ronde baru.<br>
-                                Pemain yang jalan pertama di ronde sebelumnya <b>tidak akan jalan pertama lagi</b> di ronde berikutnya.<br>
+                                Pemain yang jalan pertama di ronde sebelumnya <b>tidak akan jalan pertama lagi</b> di ronde berikutnya, dan arah giliran kembali normal.<br>
                                 Tanpa pengaturan ini, urutan tetap sama sepanjang game, dan ronde baru dimulai oleh pemain setelah pemain yang menyelesaikan ronde sebelumnya.
                             </li>
                             <li>

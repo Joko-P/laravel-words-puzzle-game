@@ -11,15 +11,17 @@ namespace App\Services;
  * - spent: total poin yang sudah dibelanjakan;
  * - effects: efek yang sedang menunggu giliran pemain itu:
  *   - buff: safety_net | double_point | double_point_kw | null (hanya 1 sekaligus);
- *   - half: id pemain yang memakai Half Point padanya, atau null.
+ *   - half: id pemain yang memakai Half Point padanya, atau null;
+ *   - block: id pemain yang memblok giliran berikutnya (Block / Targeted Block), atau null.
  *
- * Efek dipakai habis saat giliran pemain itu "selesai": tebak huruf, tebak kalimat, atau waktu habis.
- * Giliran yang dilewati (offline) tidak dihitung, jadi efeknya menunggu giliran berikutnya.
+ * buff dan half dipakai habis saat giliran pemain itu "selesai": tebak huruf, tebak kalimat, atau waktu habis.
+ * Giliran yang dilewati (offline atau diblok) tidak dihitung, jadi efeknya menunggu giliran berikutnya.
+ * block dipakai habis saat giliran sampai ke pemain itu (GameController::consumeBlocksAtTurnStart).
  */
 class ItemEffects
 {
     // Item yang efeknya sudah ada di kode. Item lain di config/shop.php diabaikan.
-    public const SUPPORTED = ['safety_net', 'double_point', 'double_point_kw', 'half_point'];
+    public const SUPPORTED = ['reverse', 'block', 'shuffle', 'targeted_block', 'safety_net', 'double_point', 'double_point_kw', 'half_point'];
 
     // Hasil efek pada satu tebakan (untuk notifikasi dan ringkasan game over)
     public const RESULT_DOUBLE = 'double';                 // poin x2
@@ -35,7 +37,7 @@ class ItemEffects
         foreach (array_keys($room['playersList'] ?? []) as $id) {
             $room['playersList'][$id]['items'] = [];
             $room['playersList'][$id]['spent'] = 0;
-            $room['playersList'][$id]['effects'] = ['buff' => null, 'half' => null];
+            $room['playersList'][$id]['effects'] = ['buff' => null, 'half' => null, 'block' => null];
         }
     }
 
@@ -46,7 +48,42 @@ class ItemEffects
         return [
             'buff' => is_string($effects['buff'] ?? null) ? $effects['buff'] : null,
             'half' => is_string($effects['half'] ?? null) ? $effects['half'] : null,
+            'block' => is_string($effects['block'] ?? null) ? $effects['block'] : null,
         ];
+    }
+
+    // Pasang blok pada $targetId (Block / Targeted Block). Error kalau pemain itu sudah punya blok yang menunggu.
+    public static function placeBlock(array &$room, string $playerId, string $targetId): ?string
+    {
+        $target = $room['playersList'][$targetId] ?? null;
+        if ($target === null || !empty($target['leftAt'])) {
+            return 'Pilih pemain yang masih ada di game.';
+        }
+        if ($targetId === $playerId) {
+            return 'Tidak bisa memblok diri sendiri.';
+        }
+        $targetEffects = self::effects($target);
+        if ($targetEffects['block'] !== null) {
+            return "{$target['name']} sudah akan diblok.";
+        }
+        $targetEffects['block'] = $playerId;
+        $room['playersList'][$targetId]['effects'] = $targetEffects;
+
+        return null;
+    }
+
+    // Blok pada $playerId dipakai habis (gilirannya baru saja dilewati). Mengembalikan id pemain yang memblok, atau null.
+    public static function takeBlock(array &$room, string $playerId): ?string
+    {
+        $effects = self::effects($room['playersList'][$playerId] ?? []);
+        if ($effects['block'] === null) {
+            return null;
+        }
+        $by = $effects['block'];
+        $effects['block'] = null;
+        $room['playersList'][$playerId]['effects'] = $effects;
+
+        return $by;
     }
 
     /**
@@ -84,6 +121,10 @@ class ItemEffects
             $room['playersList'][$targetId]['effects'] = $targetEffects;
 
             return null;
+        }
+
+        if ($key === 'targeted_block') {
+            return $targetId !== null ? self::placeBlock($room, $playerId, $targetId) : 'Pilih pemain yang mau diblok.';
         }
 
         return 'Item ini belum bisa dipakai.';
@@ -162,20 +203,24 @@ class ItemEffects
         return $consumed;
     }
 
-    // Pemain keluar / dikeluarkan di tengah game: item dan efek padanya dibuang (efek yang dia pasang ke pemain lain tetap)
+    // Pemain keluar / dikeluarkan di tengah game: item dan semua efek padanya dibuang (efek yang dia pasang ke pemain lain tetap)
     public static function clearPlayer(array &$room, string $playerId): void
     {
         if (!isset($room['playersList'][$playerId])) {
             return;
         }
         $room['playersList'][$playerId]['items'] = [];
-        self::clearEffects($room, $playerId);
+        if (array_key_exists('effects', $room['playersList'][$playerId])) {
+            $room['playersList'][$playerId]['effects'] = ['buff' => null, 'half' => null, 'block' => null];
+        }
     }
 
+    // Giliran selesai: buff dan half hangus. Blok tetap menunggu (dipakai saat giliran berikutnya sampai ke pemain ini).
     private static function clearEffects(array &$room, string $playerId): void
     {
         if (isset($room['playersList'][$playerId]) && array_key_exists('effects', $room['playersList'][$playerId])) {
-            $room['playersList'][$playerId]['effects'] = ['buff' => null, 'half' => null];
+            $block = self::effects($room['playersList'][$playerId])['block'];
+            $room['playersList'][$playerId]['effects'] = ['buff' => null, 'half' => null, 'block' => $block];
         }
     }
 }

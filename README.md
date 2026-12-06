@@ -62,6 +62,8 @@ Every account can change its display name and password under **Pengaturan** in t
 
 When the host leaves **Toko Item** on (lobby, "Pengaturan Lainnya"), players can spend their points on items while it's not their turn, then use them from the **Item** tab on the right side of the game screen. The host also picks how many items a player may hold (default 3).
 
+Items include point boosters (Safety Net, Double Point and its cheap knockoff), Half Point to sabotage another player, and turn-order items: Reverse (flip the turn direction), Block (skip the next player), Shuffle (reshuffle the order) and Targeted Block (skip any player's next turn). Reverse, Block and Shuffle can only be used on your own turn, one per turn.
+
 Every item's name, description, price and icon is in `config/shop.php`, so prices are easy to tune. Item icons are in `public/images/item-icons/` (one SVG per item, named after the item); replace a file to change its icon. If you use `php artisan config:cache`, run it again after editing `config/shop.php`.
 
 ## Another Credits Section

@@ -124,6 +124,19 @@
         padding: 0.2rem 0.35rem;
     }
 
+    /* Pemain yang giliran berikutnya akan dilewati (Block / Targeted Block), di sudut kiri atas avatar */
+    .player-block-icon{
+        position: absolute;
+        left: -0.25rem;
+        top: -0.25rem;
+        font-size: 0.75rem;
+        line-height: 1;
+        padding: 0.15rem;
+        border-radius: 50%;
+        background-color: var(--bs-dark);
+        color: var(--bs-white);
+    }
+
     /* ===== Laci Toko Item (partials/shop-drawer) =====
        Menempel di sisi kanan area tengah (lihat .main-content-wrapper di layout). Tertutup = digeser keluar ke kanan,
        hanya tab "pembatas buku" yang terlihat. Lebar maksimal 32rem; di layar sempit sampai tab-nya 2.5rem dari kiri. */
@@ -260,6 +273,10 @@
     </button>
     <ol class="m-0 mt-2 d-none" id="revealedHintsList" style="max-width: 60vw;"></ol>
 </div>
+{{-- Muncul saat arah giliran dibalik (item Reverse) --}}
+<span class="badge rounded-pill text-bg-warning mb-1 d-none" id="turnDirectionBadge">
+    <i class="bi bi-arrow-counterclockwise pe-1"></i>Urutan giliran terbalik
+</span>
 <div class="w-100 px-4 d-flex flex-row justify-content-center overflow-x-auto" style="max-width: 80vw;" id="player-turns-indicator-area">
 
 </div>
@@ -383,7 +400,8 @@
         var isMyTurn = false;
         var currentPlayerId = null;
         var currentPlayerName = '';
-        var nextPlayerId = null;     // pemain online berikutnya setelah yang sedang giliran
+        var nextPlayerId = null;     // pemain online berikutnya setelah yang sedang giliran (yang diblok dilewati)
+        var turnDirection = 1;       // -1 = urutan giliran dibalik (item Reverse)
         var breakActive = false;
         var gameOver = false;
         var onlineIds = [];
@@ -521,13 +539,20 @@
 
             // Notifikasi aksi pemain lain (bukan saat halaman baru dibuka, dan tidak menimpa popup jeda)
             if (lastEventId !== null && !breakPopupOpen) {
-                const others = (result.events || []).filter(event =>
-                    ['letter', 'sentence', 'hint', 'left', 'kicked', 'skipped', 'host_changed', 'item_used'].includes(event.type)
+                const toastTypes = ['letter', 'sentence', 'hint', 'left', 'kicked', 'skipped', 'host_changed', 'item_used'];
+                const events = (result.events || []).filter(event => toastTypes.includes(event.type));
+                const others = events.filter(event =>
                     // Aksi sendiri tidak perlu diberitahu, kecuali host pindah ke kamu
-                    && (event.playerId !== myId || event.type === 'host_changed')
+                    event.playerId !== myId || event.type === 'host_changed'
                 );
                 if (others.length > 0) {
                     showEventToast(others.at(-1)); // SweetAlert hanya bisa 1 sekaligus, jadi yang terbaru saja
+                } else {
+                    // Aksi sendiri yang membuat giliran pemain lain dilewati (diblok) tetap diberitahu
+                    const ownBlocked = events.filter(event => event.blocked && event.blocked.length).at(-1);
+                    if (ownBlocked) {
+                        showBlockedToast(ownBlocked.blocked);
+                    }
                 }
             }
             lastEventId = result.last_event_id;
@@ -537,6 +562,8 @@
             currentPlayerId = result.game_over ? null : result.current_player_id;
             currentPlayerName = result.current_player_name || '';
             nextPlayerId = result.next_player_id;
+            turnDirection = result.turn_direction === -1 ? -1 : 1;
+            $("#turnDirectionBadge").toggleClass('d-none', turnDirection !== -1 || result.game_over);
             breakActive = !!result.break;
             gameOver = result.game_over;
             onlineIds = result.online || [];
@@ -650,9 +677,12 @@
         function breakContent(br) {
             const body = $("<div>").addClass("d-flex flex-column align-items-center m-0 p-0");
             const line = (cls) => $("<p>").addClass(`m-0 ${cls || ''}`);
-            const nextLine = () => br.nextPlayerId === myId
-                ? line('mt-2 fw-bold text-success').text('Giliranmu, bersiap!')
-                : line('mt-2').append('Giliran ', $("<b>").text(br.nextPlayerName || '-'), ', bersiap!');
+            // Pemain yang gilirannya barusan dilewati karena diblok, lalu siapa yang giliran berikutnya
+            const nextLine = () => $("<div>").addClass("d-flex flex-column align-items-center")
+                .append(blockedText(br.blocked) ? line('mt-2 small fw-semibold text-danger').text(blockedText(br.blocked)) : null)
+                .append(br.nextPlayerId === myId
+                    ? line('mt-2 fw-bold text-success').text('Giliranmu, bersiap!')
+                    : line('mt-2').append('Giliran ', $("<b>").text(br.nextPlayerName || '-'), ', bersiap!'));
 
             if (br.type === 'round_end') {
                 body.append(line('my-2 fw-bold fs-4').text(`"${br.answer}"`));
@@ -712,7 +742,15 @@
                 const toMe = event.targetId === myId;
                 icon = toMe ? 'warning' : 'info';
                 title = `${event.playerName} memakai ${event.itemName}` + (event.targetId ? ` ke ${toMe ? 'kamu' : event.targetName}` : '');
-                text = toMe && event.item === 'half_point' ? 'Poin tebakan benarmu di giliran berikutnya jadi setengah!' : '';
+                if (event.item === 'half_point') {
+                    text = toMe ? 'Poin tebakan benarmu di giliran berikutnya jadi setengah!' : '';
+                } else if (event.item === 'block' || event.item === 'targeted_block') {
+                    text = toMe ? 'Giliranmu berikutnya dilewati!' : `Giliran ${event.targetName} berikutnya dilewati.`;
+                } else if (event.item === 'reverse') {
+                    text = event.direction === -1 ? 'Urutan giliran dibalik!' : 'Urutan giliran kembali normal!';
+                } else if (event.item === 'shuffle') {
+                    text = 'Urutan pemain diacak!';
+                }
             } else if (event.type === 'hint') {
                 title = `${event.playerName} membuka hint ${event.hintNumber}/${event.hintsTotal} (${event.points < 0 ? `${event.points} poin` : 'gratis'})`;
                 text = event.value;
@@ -735,6 +773,10 @@
             if ((event.type === 'letter' || event.type === 'sentence') && event.modifiers && event.modifiers.length) {
                 text = `${text} (${modifiersText(event.modifiers)})`;
             }
+            // Giliran yang dilewati karena diblok setelah aksi ini
+            if (blockedText(event.blocked)) {
+                text = text ? `${text}. ${blockedText(event.blocked)}` : blockedText(event.blocked);
+            }
 
             Swal.fire({
                 toast: true,
@@ -742,7 +784,28 @@
                 icon: icon,
                 titleText: title,
                 text: text,
-                timer: event.type === 'hint' ? 6000 : 3500,
+                timer: event.type === 'hint' ? 6000 : (event.blocked ? 4500 : 3500),
+                timerProgressBar: true,
+                showConfirmButton: false,
+            });
+        }
+
+        // "Giliran Ani dilewati (diblok Budi)." untuk daftar blocked dari server, atau '' kalau kosong
+        function blockedText(blocked) {
+            if (!blocked || !blocked.length) {
+                return '';
+            }
+            return blocked.map(b => (b.playerId === myId ? 'Giliranmu' : `Giliran ${b.playerName}`)
+                + ` dilewati (diblok ${b.byPlayerId === myId ? 'olehmu' : (b.byPlayerName || '-')}).`).join(' ');
+        }
+
+        function showBlockedToast(blocked) {
+            Swal.fire({
+                toast: true,
+                position: 'top',
+                icon: 'info',
+                titleText: blockedText(blocked),
+                timer: 3500,
                 timerProgressBar: true,
                 showConfirmButton: false,
             });
@@ -897,6 +960,10 @@
                             .attr('src',element.profilePicPath)
                         )
                         .append(offline ? $("<i>").addClass('bi bi-wifi-off player-offline-icon') : null)
+                        .append(!left && element.effects && element.effects.block
+                            ? $("<i>").addClass('bi bi-slash-circle-fill player-block-icon')
+                                .attr('title', `Giliran berikutnya dilewati (diblok ${playerNameById(element.effects.block)})`)
+                            : null)
                         .append(!left && shopState && shopState.enabled && element.itemCount > 0
                             ? $("<span>").addClass('badge rounded-pill text-bg-danger player-item-count')
                                 .attr('title', `${element.itemCount} item`).text(element.itemCount)
@@ -1191,7 +1258,7 @@
             $("#shopPane").toggleClass('d-none', shopActiveTab !== 'shop');
             $("#itemsPane").toggleClass('d-none', shopActiveTab !== 'items');
 
-            const key = JSON.stringify([shopState, shopActiveTab, shopTargetPickerFor, shopActionRunning, isMyTurn,
+            const key = JSON.stringify([shopState, shopActiveTab, shopTargetPickerFor, shopActionRunning, isMyTurn, breakPopupOpen, nextPlayerId,
                 lastPlayersTurn.map(p => [p.id, p.name, !!p.leftAt, p.effects || null])]);
             if (key === shopRenderKey) {
                 return;
@@ -1275,7 +1342,12 @@
                     .append($("<i>").addClass("bi bi-heartbreak-fill pe-1"), $("<b>").text(itemName('half_point')),
                         ' dari ', $("<b>").text(playerNameById(effects.half)), ': poin tebakan benarmu berikutnya jadi setengah.'));
             }
-            $("#itemsEffectsArea").toggleClass('d-none', !effects.buff && !effects.half);
+            if (effects.block) {
+                effectsList.append($("<div>").addClass("small text-danger")
+                    .append($("<i>").addClass("bi bi-slash-circle-fill pe-1"), 'Kamu akan diblok oleh ',
+                        $("<b>").text(playerNameById(effects.block)), ': giliranmu berikutnya dilewati.'));
+            }
+            $("#itemsEffectsArea").toggleClass('d-none', !effects.buff && !effects.half && !effects.block);
 
             const list = $("#itemsList").empty();
             const owned = Object.entries(shopState.my_items || {}).filter(([key, count]) => count > 0 && shopItemsByKey[key]);
@@ -1292,16 +1364,17 @@
 
                 const actions = $("<div>").addClass("d-flex flex-row flex-wrap justify-content-end gap-1");
                 if (item.target === 'other' && shopTargetPickerFor === key) {
-                    // Pilih target: pemain lain yang masih ada di game
+                    // Pilih target: pemain lain yang masih ada di game (Targeted Block: yang belum akan diblok)
                     const targets = lastPlayersTurn.filter(p => p.id !== myId && !p.leftAt);
                     const picker = $("<div>").addClass("w-100 d-flex flex-column gap-1");
                     picker.append($("<span>").addClass("small fw-semibold").text('Pakai ke siapa?'));
                     targets.forEach(player => {
+                        const alreadyBlocked = key === 'targeted_block' && player.effects && player.effects.block;
                         picker.append($("<button>").attr('type', 'button')
                             .addClass("btn btn-sm btn-outline-danger text-start shop-use-button")
                             .attr('data-item', key).attr('data-target', player.id)
-                            .prop('disabled', shopActionRunning)
-                            .text(player.name));
+                            .prop('disabled', shopActionRunning || !!alreadyBlocked)
+                            .text(player.name + (alreadyBlocked ? ' (sudah akan diblok)' : '')));
                     });
                     if (!targets.length) {
                         picker.append($("<span>").addClass("small text-muted").text('Tidak ada pemain lain.'));
@@ -1309,15 +1382,42 @@
                     picker.append($("<button>").attr('type', 'button').addClass("btn btn-sm btn-secondary align-self-end shop-target-cancel").text('Batal'));
                     actions.append(picker);
                 } else {
+                    // Item giliran (own_turn): hanya saat giliranmu, maksimal 1 per giliran
+                    const reason = useRefusal(item);
+                    let label = reason || 'Pakai';
+                    if (!reason && key === 'block') {
+                        label = `Blok ${playerNameById(nextPlayerId)}`;
+                    }
                     actions.append($("<button>").attr('type', 'button')
                         .addClass(`btn btn-sm ${item.target === 'other' ? 'btn-danger shop-pick-target' : 'btn-success shop-use-button'}`)
                         .attr('data-item', key)
-                        .prop('disabled', shopActionRunning)
-                        .append($("<i>").addClass("bi bi-lightning-charge-fill pe-1"), 'Pakai'));
+                        .attr('title', reason || `Pakai ${item.name}`)
+                        .prop('disabled', shopActionRunning || reason !== '')
+                        .append($("<i>").addClass("bi bi-lightning-charge-fill pe-1"), $("<span>").text(label)));
                 }
                 parts.body.append(actions);
                 list.append(parts.card);
             });
+        }
+
+        // Kenapa item ini belum bisa dipakai sekarang (hanya cerminan aturan server), atau '' kalau bisa
+        function useRefusal(item) {
+            if (item.use !== 'own_turn') {
+                return '';
+            }
+            if (!isMyTurn || breakPopupOpen) {
+                return 'Hanya saat giliranmu';
+            }
+            if (shopState.turn_item_used) {
+                return 'Sudah pakai item giliran';
+            }
+            if ((item.key === 'reverse' || item.key === 'shuffle') && shopState.active_players <= 2) {
+                return 'Minimal 3 pemain';
+            }
+            if (item.key === 'block' && !nextPlayerId) {
+                return 'Tidak ada yang bisa diblok';
+            }
+            return '';
         }
 
         function shopRequest(url, data, onSuccess) {

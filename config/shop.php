@@ -39,6 +39,46 @@ return [
 
     'items' => [
 
+        'reverse' => [
+            'name' => 'Reverse',
+            'group' => 'turn',
+            'icon' => 'images/item-icons/reverse.svg',
+            'price' => 30,
+            'use' => 'own_turn',
+            'target' => 'self',
+            'description' => 'Arah giliran dibalik. Giliranmu tetap jalan, setelah itu giliran berpindah ke arah sebaliknya. Hanya saat giliranmu, minimal 3 pemain.',
+        ],
+
+        'block' => [
+            'name' => 'Block',
+            'group' => 'turn',
+            'icon' => 'images/item-icons/block.svg',
+            'price' => 40,
+            'use' => 'own_turn',
+            'target' => 'self',
+            'description' => 'Giliran pemain berikutnya dilewati. Hanya saat giliranmu.',
+        ],
+
+        'shuffle' => [
+            'name' => 'Shuffle',
+            'group' => 'turn',
+            'icon' => 'images/item-icons/shuffle.svg',
+            'price' => 30,
+            'use' => 'own_turn',
+            'target' => 'self',
+            'description' => 'Urutan semua pemain diacak ulang (arah giliran kembali normal). Giliranmu tetap jalan. Hanya saat giliranmu, minimal 3 pemain.',
+        ],
+
+        'targeted_block' => [
+            'name' => 'Targeted Block',
+            'group' => 'attack',
+            'icon' => 'images/item-icons/targeted-block.svg',
+            'price' => ['percent' => 25, 'min' => 75],
+            'use' => 'any',
+            'target' => 'other',
+            'description' => 'Pilih pemain lain: giliran berikutnya dilewati. Bisa dipakai kapan saja. Harga 25% dari poinmu (minimal 75).',
+        ],
+
         'safety_net' => [
             'name' => 'Safety Net',
             'group' => 'bonus',

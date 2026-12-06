@@ -177,6 +177,9 @@
                                             @case('skipped')
                                                 <i class="bi bi-wifi-off text-secondary"></i> Offline, giliran dilewati
                                                 @break
+                                            @case('blocked')
+                                                <i class="bi bi-slash-circle text-danger"></i> Diblok{{ $event['by'] ? ' oleh ' . $event['by'] : '' }}, giliran dilewati
+                                                @break
                                             @case('item')
                                                 <i class="bi bi-backpack2-fill text-primary"></i> Pakai <b>{{ $event['itemName'] }}</b>{{ $event['target'] ? ' ke ' . $event['target'] : '' }}
                                                 @break

@@ -36,6 +36,9 @@ class GameController extends Controller
     // Cache RoomStore::lastSeen() untuk request ini (lihat lastSeen())
     private ?array $lastSeenCache = null;
 
+    // Giliran yang barusan dilewati karena diblok (consumeBlocksAtTurnStart). Ikut ke event berikutnya (addEvent), lalu dikosongkan.
+    private array $pendingBlocked = [];
+
     public function __construct(MainService $mainService)
     {
         $this->mainService = $mainService;
@@ -476,7 +479,7 @@ class GameController extends Controller
 
     /**
      * Catat 1 aksi di turnLog ronde, untuk ringkasan di game over screen.
-     * $type: 'letter' | 'sentence' | 'hint' | 'timeout' | 'left' | 'kicked' | 'skipped' | 'item'.
+     * $type: 'letter' | 'sentence' | 'hint' | 'timeout' | 'left' | 'kicked' | 'skipped' | 'blocked' | 'item'.
      * $correct null kalau tidak relevan (hint / timeout). $extra: data tambahan, misal efek item
      * (basePoints, modifiers, consumed) atau targetId untuk item.
      */
@@ -654,6 +657,8 @@ class GameController extends Controller
             'current_player_name' => $current['name'] ?? '',
             // Untuk tanda "bersiap" (kuning) di layar pemain berikutnya
             'next_player_id' => empty($room['endTime']) ? $this->upcomingPlayerId($room) : null,
+            // -1 = urutan giliran dibalik (item Reverse)
+            'turn_direction' => $this->turnDirection($room),
             'online' => $this->onlineIds($room),
             'you_are_host' => $this->isHost($request, $room),
             'game_over' => !empty($room['endTime']),
@@ -675,6 +680,9 @@ class GameController extends Controller
                 'my_score' => (int) ($myPlayer['score'] ?? 0),
                 'my_items' => (object) array_filter(array_map('intval', (array) ($myPlayer['items'] ?? [])), fn ($count) => $count > 0),
                 'my_effects' => ItemEffects::effects($myPlayer),
+                // Item giliran (Reverse / Block / Shuffle) sudah dipakai di giliran ini, dan jumlah pemain yang masih ada
+                'turn_item_used' => $this->turnItemUsedThisTurn($room, $me),
+                'active_players' => $this->activePlayerCount($room),
             ],
         ];
     }
@@ -714,9 +722,29 @@ class GameController extends Controller
         return null;
     }
 
+    // Arah giliran: 1 = normal (order naik), -1 = terbalik (item Reverse). Room lama tanpa turnDirection = normal.
+    private function turnDirection(array $room): int
+    {
+        return ($room['turnDirection'] ?? 1) === -1 ? -1 : 1;
+    }
+
+    // [order => pemain], hanya pemain yang sudah punya order
+    private function playersByOrder(array $room): array
+    {
+        $byOrder = [];
+        foreach ($room['playersList'] ?? [] as $player) {
+            if ($player['order'] !== null) {
+                $byOrder[(int) $player['order']] = $player;
+            }
+        }
+
+        return $byOrder;
+    }
+
     /**
-     * order pemain berikutnya setelah $fromOrder (berputar), melewati pemain yang sudah keluar dari game (leftAt).
-     * $fromOrder = -1 berarti mulai dari order 0. Kalau semua pemain sudah keluar, tetap pemain berikutnya.
+     * order pemain berikutnya setelah $fromOrder (berputar, mengikuti arah giliran), melewati pemain yang sudah keluar
+     * dari game (leftAt). $fromOrder = -1 berarti mulai dari order 0 (selalu arah normal).
+     * Kalau semua pemain sudah keluar, tetap pemain berikutnya.
      */
     private function nextTurnOrder(array $room, int $fromOrder): int
     {
@@ -725,26 +753,24 @@ class GameController extends Controller
             return 0;
         }
 
-        $byOrder = [];
-        foreach ($room['playersList'] as $player) {
-            if ($player['order'] !== null) {
-                $byOrder[(int) $player['order']] = $player;
-            }
-        }
+        $byOrder = $this->playersByOrder($room);
+        $direction = $fromOrder < 0 ? 1 : $this->turnDirection($room);
+        $fromOrder = max(-1, $fromOrder);
 
         for ($step = 1; $step <= $count; $step++) {
-            $order = ($fromOrder + $step) % $count;
+            $order = ((($fromOrder + $step * $direction) % $count) + $count) % $count;
             if (isset($byOrder[$order]) && empty($byOrder[$order]['leftAt'])) {
                 return $order;
             }
         }
 
-        return ($fromOrder + 1) % $count;
+        return ((($fromOrder + $direction) % $count) + $count) % $count;
     }
 
     /**
      * Pindahkan giliran ke pemain berikutnya di ronde terakhir. Jam giliran berikutnya mulai $startAtMs
-     * (default: sekarang). Semua kode yang memindahkan giliran harus lewat sini, supaya jamnya ikut di-reset.
+     * (default: sekarang). Semua kode yang memindahkan giliran harus lewat sini, supaya jamnya ikut di-reset
+     * dan pemain yang diblok dilewati.
      */
     private function passTurn(array &$room, ?int $startAtMs = null): void
     {
@@ -754,14 +780,60 @@ class GameController extends Controller
         $room['roundsData'][$roundNumber]['currentPlayerTurn'] = $this->nextTurnOrder($room, (int) $round['currentPlayerTurn']);
         $room['roundsData'][$roundNumber]['turnCount'] = (int) $round['turnCount'] + 1;
         $room['roundsData'][$roundNumber]['turnStartedAt'] = $startAtMs ?? $this->nowMs();
+
+        $this->consumeBlocksAtTurnStart($room);
+    }
+
+    /**
+     * Giliran baru saja sampai ke pemain di ronde terakhir: kalau pemain itu punya blok (Block / Targeted Block),
+     * gilirannya dilewati. Blok dipakai habis, giliran yang dilewati dihitung sebagai giliran (turnCount naik,
+     * tanpa pengurangan poin), dan efek lain padanya (buff, Half Point) tetap menunggu giliran aslinya.
+     * Berulang kalau pemain berikutnya juga diblok; selalu berhenti karena tiap putaran menghabiskan 1 blok.
+     * Yang dilewati dikumpulkan di $pendingBlocked dan ikut ke event berikutnya (addEvent).
+     */
+    private function consumeBlocksAtTurnStart(array &$room): void
+    {
+        $limit = count($room['playersList'] ?? []) * 2 + 1;
+        for ($i = 0; $i < $limit; $i++) {
+            $round = end($room['roundsData']);
+            if (!$round || $round['isAnswered']) {
+                return;
+            }
+            $player = $this->currentTurnPlayer($room);
+            if ($player === null || !empty($player['leftAt'])) {
+                return;
+            }
+            $byId = ItemEffects::takeBlock($room, $player['id']);
+            if ($byId === null) {
+                return;
+            }
+
+            $roundNumber = (int) $round['roundNumber'];
+            $this->appendTurnLog($room, $roundNumber, 'blocked', $player['id'], (int) $round['turnCount'], null, null, 0, ['byPlayerId' => $byId]);
+            $this->pendingBlocked[] = [
+                'playerId' => $player['id'],
+                'playerName' => $player['name'],
+                'byPlayerId' => $byId,
+                'byPlayerName' => $room['playersList'][$byId]['name'] ?? null,
+            ];
+
+            $room['roundsData'][$roundNumber]['currentPlayerTurn'] = $this->nextTurnOrder($room, (int) $round['currentPlayerTurn']);
+            $room['roundsData'][$roundNumber]['turnCount'] = (int) $round['turnCount'] + 1;
+        }
     }
 
     /**
      * Catat event untuk ditampilkan di layar semua pemain (polling mengirim event yang id-nya lebih besar
      * dari yang terakhir dilihat layar itu). Hanya EVENTS_KEPT event terakhir yang disimpan.
+     * Giliran yang barusan dilewati karena diblok ($pendingBlocked) ikut sebagai 'blocked' di event ini.
      */
     private function addEvent(array &$room, string $type, array $data): int
     {
+        if (!empty($this->pendingBlocked)) {
+            $data['blocked'] = $this->pendingBlocked;
+            $this->pendingBlocked = [];
+        }
+
         $id = (int) ($room['eventSeq'] ?? 0) + 1;
         $room['eventSeq'] = $id;
         $room['events'][] = ['id' => $id, 'type' => $type, 'at' => $this->nowMs()] + $data;
@@ -777,6 +849,10 @@ class GameController extends Controller
      */
     private function startBreak(array &$room, string $type, int $durationMs, array $data): void
     {
+        // Pemain yang barusan diblok juga disebut di popup jedanya
+        if (!empty($this->pendingBlocked)) {
+            $data['blocked'] = $this->pendingBlocked;
+        }
         $eventId = $this->addEvent($room, $type, $data);
         $until = $this->nowMs() + $durationMs;
         $room['break'] = ['eventId' => $eventId, 'type' => $type, 'until' => $until, 'durationMs' => $durationMs] + $data;
@@ -899,7 +975,10 @@ class GameController extends Controller
         }
     }
 
-    // Pemain online berikutnya setelah yang sedang giliran (untuk tanda "bersiap" di layarnya). Null kalau tidak ada.
+    /**
+     * Pemain online berikutnya setelah yang sedang giliran, mengikuti arah giliran dan melewati pemain yang akan
+     * diblok (untuk tanda "bersiap" di layarnya, dan target item Block). Null kalau tidak ada.
+     */
     private function upcomingPlayerId(array $room): ?string
     {
         $current = $this->currentTurnPlayer($room);
@@ -907,18 +986,13 @@ class GameController extends Controller
             return null;
         }
 
-        $byOrder = [];
-        foreach ($room['playersList'] as $player) {
-            if ($player['order'] !== null) {
-                $byOrder[(int) $player['order']] = $player;
-            }
-        }
-
+        $byOrder = $this->playersByOrder($room);
+        $direction = $this->turnDirection($room);
         $online = $this->onlineIds($room);
         $count = count($room['playersList']);
         for ($step = 1; $step < $count; $step++) {
-            $player = $byOrder[((int) $current['order'] + $step) % $count] ?? null;
-            if ($player !== null && in_array($player['id'], $online, true)) {
+            $player = $byOrder[((((int) $current['order'] + $step * $direction) % $count) + $count) % $count] ?? null;
+            if ($player !== null && in_array($player['id'], $online, true) && ItemEffects::effects($player)['block'] === null) {
                 return $player['id'];
             }
         }
@@ -1299,9 +1373,10 @@ class GameController extends Controller
     }
 
     /**
-     * Pakai 1 item dari tas. Phase 1: semua item boleh dipakai kapan saja (termasuk saat giliran sendiri, efeknya
-     * langsung berlaku untuk giliran itu). Kalau efeknya tidak bisa dipasang (misal slot buff masih terisi), item
-     * tidak berkurang. Pemakaian diumumkan ke semua pemain.
+     * Pakai 1 item dari tas. Item 'any' boleh dipakai kapan saja (termasuk saat giliran sendiri, efeknya langsung
+     * berlaku untuk giliran itu); item 'own_turn' (Reverse, Block, Shuffle) hanya saat giliran sendiri, maksimal 1 per
+     * giliran. Kalau efeknya tidak bisa dipasang (misal slot buff masih terisi, atau pemain itu sudah akan diblok),
+     * item tidak berkurang. Pemakaian diumumkan ke semua pemain.
      */
     public function shop_use(Request $request)
     {
@@ -1329,7 +1404,16 @@ class GameController extends Controller
                 $targetId = null;
             }
 
-            if ($error = ItemEffects::apply($room, $playerId, $key, $targetId)) {
+            if (in_array($key, ShopItems::TURN_ITEMS, true)) {
+                // Item urutan giliran: maksimal 1 per giliran, dan mengubah data giliran di room (bukan efek pemain)
+                if ($this->turnItemUsedThisTurn($room, $playerId)) {
+                    return response()->json(['error' => 'Kamu sudah memakai item giliran di giliran ini.'], 422);
+                }
+                $error = $this->applyTurnItem($room, $playerId, $key, $item['name'], $targetId);
+            } else {
+                $error = ItemEffects::apply($room, $playerId, $key, $targetId);
+            }
+            if ($error) {
                 return response()->json(['error' => $error], 422);
             }
 
@@ -1350,10 +1434,87 @@ class GameController extends Controller
                 'itemName' => $item['name'],
                 'targetId' => $targetId,
                 'targetName' => $target['name'] ?? null,
+                'direction' => $this->turnDirection($room),
             ]);
 
             return response()->json(['success' => true, 'item' => $key, 'itemName' => $item['name'], 'targetName' => $target['name'] ?? null], 200);
         });
+    }
+
+    // Pemain ini sudah memakai item urutan giliran (Reverse / Block / Shuffle) di giliran yang sedang berjalan
+    private function turnItemUsedThisTurn(array $room, string $playerId): bool
+    {
+        $round = empty($room['roundsData']) ? false : end($room['roundsData']);
+        if (!$round) {
+            return false;
+        }
+
+        foreach ($round['turnLog'] ?? [] as $entry) {
+            if (($entry['type'] ?? '') === 'item'
+                && ($entry['playerId'] ?? null) === $playerId
+                && (int) ($entry['turn'] ?? 0) === (int) $round['turnCount']
+                && in_array($entry['value'] ?? null, ShopItems::TURN_ITEMS, true)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    // Jumlah pemain yang masih ada di game (belum keluar / dikeluarkan)
+    private function activePlayerCount(array $room): int
+    {
+        return count(array_filter($room['playersList'] ?? [], fn ($player) => empty($player['leftAt'])));
+    }
+
+    /**
+     * Item urutan giliran, dipakai $playerId saat gilirannya sendiri (sudah dicek pemanggil). Error, atau null kalau
+     * berhasil (item baru dikurangi setelah ini). Block mengisi $targetId dengan pemain yang diblok.
+     * - reverse: arah giliran dibalik, giliran sekarang tetap jalan;
+     * - block: pemain berikutnya (yang tampil sebagai "berikutnya", lihat upcomingPlayerId) diblok;
+     * - shuffle: urutan semua pemain diacak ulang, arah kembali normal, pemain ini tetap giliran.
+     */
+    private function applyTurnItem(array &$room, string $playerId, string $key, string $itemName, ?string &$targetId): ?string
+    {
+        if ($key === 'block') {
+            $targetId = $this->upcomingPlayerId($room);
+            if ($targetId === null) {
+                return 'Tidak ada pemain berikutnya yang bisa diblok.';
+            }
+
+            return ItemEffects::placeBlock($room, $playerId, $targetId);
+        }
+
+        // Dengan 2 pemain, membalik atau mengacak urutan tidak mengubah apa-apa
+        if ($this->activePlayerCount($room) <= 2) {
+            return "{$itemName} hanya bisa dipakai kalau ada minimal 3 pemain.";
+        }
+
+        if ($key === 'reverse') {
+            $room['turnDirection'] = -$this->turnDirection($room);
+
+            return null;
+        }
+
+        if ($key === 'shuffle') {
+            $round = end($room['roundsData']);
+            $oldOrders = array_map(fn ($player) => $player['order'], $room['playersList']);
+            // Usahakan urutannya benar-benar berubah (dengan 3 pemain, hasil acak bisa sama persis)
+            for ($try = 0; $try < 5; $try++) {
+                $shuffled = $this->shuffle_player_order($room['playersList']);
+                if (array_map(fn ($player) => $player['order'], $shuffled) !== $oldOrders) {
+                    break;
+                }
+            }
+            $room['playersList'] = $shuffled;
+            unset($room['turnDirection']);
+            // Pemain ini tetap giliran, di posisi barunya
+            $room['roundsData'][(int) $round['roundNumber']]['currentPlayerTurn'] = (int) $room['playersList'][$playerId]['order'];
+
+            return null;
+        }
+
+        return 'Item ini belum bisa dipakai.';
     }
 
     private function getCurrentTurnNumber($room)
@@ -1435,6 +1596,8 @@ class GameController extends Controller
                         $currentRound['roundWinner'] ?? null,
                         $previousFirst['id'] ?? null,
                     ]);
+                    // Urutan baru, arah giliran kembali normal (kalau sebelumnya dibalik item Reverse)
+                    unset($room['turnDirection']);
                     $nextPlayerTurn = $this->nextTurnOrder($room, -1);
                 } else {
                     $nextPlayerTurn = $this->nextTurnOrder($room, (int) $currentRound['currentPlayerTurn']);
@@ -1446,6 +1609,8 @@ class GameController extends Controller
                     $nextPlayerTurn
                 );
                 $room['currentRound'] = $currentRoundNumber + 1;
+                // Pemain pertama ronde baru yang diblok juga dilewati
+                $this->consumeBlocksAtTurnStart($room);
 
                 return $shuffleEachRound;
             }
@@ -1739,6 +1904,7 @@ class GameController extends Controller
                 // Toko Item: nama item (baris "item"), target, dan efek item pada tebakan / waktu habis
                 'itemName' => ($event['type'] ?? '') === 'item' ? ShopItems::name((string) ($event['value'] ?? '')) : null,
                 'target' => isset($event['targetId']) ? $playerName($event['targetId']) : null,
+                'by' => isset($event['byPlayerId']) ? $playerName($event['byPlayerId']) : null, // baris 'blocked': yang memblok
                 'basePoints' => isset($event['basePoints']) ? (int) $event['basePoints'] : null,
                 'modifiers' => array_map(fn ($modifier) => [
                     'item' => (string) ($modifier['item'] ?? ''),
