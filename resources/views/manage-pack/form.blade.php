@@ -101,6 +101,13 @@
             Unggah gambar sedang tidak tersedia, karena ekstensi PHP <span class="font-monospace">gd</span> belum aktif di server. Pack tetap bisa disimpan tanpa gambar baru.
         </div>
     @endif
+    @if ($initial && $initial['hidden'])
+        <div class="alert alert-danger small py-2">
+            <p class="m-0 fw-semibold"><i class="bi bi-eye-slash-fill pe-1"></i>Pack ini disembunyikan oleh admin, jadi tidak bisa dipilih di lobby.</p>
+            <p class="m-0" style="white-space: pre-line; overflow-wrap: anywhere;">Alasan: {{ $initial['hiddenReason'] ?? '(tidak ada alasan)' }}</p>
+            <p class="m-0 mt-1">Perbaiki sesuai alasan di atas lalu simpan. Pack tetap tersembunyi sampai admin memeriksanya lagi dan menampilkannya.</p>
+        </div>
+    @endif
     @if ($initial && $initial['verified'])
         <div class="alert alert-info small py-2">
             <i class="bi bi-info-circle pe-1"></i>

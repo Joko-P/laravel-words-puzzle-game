@@ -11,6 +11,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Str;
+use Illuminate\Validation\Rule;
 
 class MainController extends Controller
 {
@@ -100,16 +101,19 @@ class MainController extends Controller
         // Yang dipakai di URL dan nama folder adalah kode room-nya.
         $validated = $request->validate([
             'roomName' => ['required', 'string', 'max:40'],
+            'maxPlayers' => ['required', 'integer', Rule::in(RoomPlayers::MAX_PLAYERS_OPTIONS)],
         ] + RoomPlayers::validationRules(), [
             'roomName.required' => 'Nama room wajib diisi.',
             'roomName.max' => 'Nama room maksimal 40 karakter.',
+            'maxPlayers.*' => 'Pilih jumlah pemain maksimal dari pilihan yang ada.',
         ] + RoomPlayers::validationMessages());
 
         // Yang membuat room otomatis jadi pemain pertama sekaligus host
         $token = Str::random(40);
         $code = RoomStore::create(
             $validated['roomName'],
-            fn (array $room) => RoomPlayers::make($room, $validated['playerName'], $validated['profilePicID'], $token, Auth::id())
+            fn (array $room) => RoomPlayers::make($room, $validated['playerName'], $validated['profilePicID'], $token, Auth::id()),
+            (int) $validated['maxPlayers']
         );
         RoomCookie::remember($code, $token);
 
@@ -142,6 +146,9 @@ class MainController extends Controller
                 if (!empty($room['startTime'])) {
                     return 'Game di room ini sudah dimulai, jadi tidak bisa bergabung lagi.';
                 }
+                if (RoomPlayers::isFull($room)) {
+                    return 'Room ini sudah penuh (' . RoomPlayers::maxPlayers($room) . ' pemain).';
+                }
                 if (RoomPlayers::nameTaken($room, $validated['playerName'])) {
                     return "Nama \"{$validated['playerName']}\" sudah dipakai pemain lain di room ini.";
                 }
@@ -168,7 +175,7 @@ class MainController extends Controller
     }
 
     /**
-     * Info singkat room untuk form "Gabung Room": nama, status, jumlah pemain, dan avatar yang sudah dipakai
+     * Info singkat room untuk form "Gabung Room": nama, status, jumlah pemain (dan batasnya), dan avatar yang sudah dipakai
      * (supaya pilihan itu bisa dinonaktifkan). Tidak berisi data game apa pun.
      */
     public function room_preview(Request $request, string $roomCode)
@@ -182,7 +189,9 @@ class MainController extends Controller
             'code' => $room['code'],
             'roomName' => (string) ($room['roomName'] ?? $room['code']),
             'status' => !empty($room['endTime']) ? 'finished' : (!empty($room['startTime']) ? 'playing' : 'lobby'),
-            'playerCount' => count($room['playersList'] ?? []),
+            'playerCount' => RoomPlayers::activeCount($room),
+            'maxPlayers' => RoomPlayers::maxPlayers($room),
+            'full' => RoomPlayers::isFull($room),
             'takenAvatars' => RoomPlayers::takenAvatars($room),
         ]);
     }

@@ -105,6 +105,7 @@ class GameController extends Controller
             // Link undangan: membuka main menu dengan form "Gabung Room" yang kodenya sudah terisi
             'inviteUrl' => route('main-menu', ['join' => $room['code']]),
             'pollIntervalMs' => max(250, (int) config('game.poll_interval_ms')),
+            'maxPlayers' => RoomPlayers::maxPlayers($room),
         ]);
     }
 
@@ -128,6 +129,9 @@ class GameController extends Controller
     private function lobbySettingsForBrowser(array $room): array
     {
         $settings = $this->lobbySettings($room);
+        // Pack yang baru saja disembunyikan admin tidak ditampilkan lagi (Start juga menolaknya)
+        $all = WordsList::all();
+        $settings['packs'] = array_values(array_filter($settings['packs'], fn ($id) => !($all[$id]['hidden'] ?? false)));
         $packs = WordsList::summaries($settings['packs']);
 
         return [

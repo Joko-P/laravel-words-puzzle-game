@@ -126,6 +126,16 @@
                             <input type="text" class="form-control border-dark-subtle" id="roomNameInput" name="roomName" placeholder="Nama Sesi Permainan" maxlength="40" value="{{ old('_form') === 'create' ? old('roomName') : '' }}" required>
                         </div>
                         <div>
+                            <label class="form-label mb-1" for="maxPlayersSelect">Pemain Maksimal</label>
+                            @php($selectedMax = (int) (old('_form') === 'create' ? old('maxPlayers', \App\Services\RoomPlayers::MAX_PLAYERS_DEFAULT) : \App\Services\RoomPlayers::MAX_PLAYERS_DEFAULT))
+                            <select class="form-select border-dark-subtle" id="maxPlayersSelect" name="maxPlayers" required>
+                                @foreach (\App\Services\RoomPlayers::MAX_PLAYERS_OPTIONS as $option)
+                                    <option value="{{ $option }}" @selected($option === $selectedMax)>{{ $option }} pemain</option>
+                                @endforeach
+                            </select>
+                            <p class="small text-muted m-0 mt-1">Termasuk kamu. Kalau room sudah penuh, pemain lain tidak bisa bergabung lagi.</p>
+                        </div>
+                        <div>
                             <label class="form-label mb-1" for="createPlayerNameInput">Nama Kamu</label>
                             <input type="text" class="form-control border-dark-subtle" id="createPlayerNameInput" name="playerName" placeholder="Nama Pemain" maxlength="{{ \App\Services\RoomPlayers::NAME_MAX }}" value="{{ old('playerName', $account?->displayName()) }}" required>
                         </div>
@@ -179,7 +189,7 @@
                 </div>
                 <div class="modal-footer justify-content-center">
                     <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Batal</button>
-                    <button type="submit" class="btn btn-lg btn-dark">Gabung!</button>
+                    <button type="submit" class="btn btn-lg btn-dark" id="joinSubmitButton">Gabung!</button>
                 </div>
             </form>
         </div>
@@ -399,12 +409,18 @@
             joinRoomInfo.removeClass('text-danger text-success text-muted').addClass(className).text(text || ' ');
         }
 
+        // Tombol "Gabung!" dimatikan kalau room-nya penuh atau sudah mulai (server tetap mengecek sendiri)
+        function setJoinBlocked(blocked) {
+            $("#joinSubmitButton").prop('disabled', blocked);
+        }
+
         function checkJoinCode() {
             const code = normalizeCode(joinRoomCodeInput.val());
             if (code === lastPreviewCode) {
                 return;
             }
             lastPreviewCode = code;
+            setJoinBlocked(false);
             if (previewRequest) {
                 previewRequest.abort();
                 previewRequest = null;
@@ -427,8 +443,11 @@
                 url: roomPreviewUrl.replace('XXXXXX', code),
                 success: function(result) {
                     setTakenAvatars(joinAvatarPicker, result.takenAvatars || []);
-                    if (result.status === 'lobby') {
-                        setJoinInfo(`Room "${result.roomName}" · ${result.playerCount} pemain menunggu`, 'text-success');
+                    setJoinBlocked(result.status !== 'lobby' || result.full === true);
+                    if (result.status === 'lobby' && result.full) {
+                        setJoinInfo(`Room "${result.roomName}" sudah penuh (${result.playerCount}/${result.maxPlayers} pemain), tidak bisa bergabung.`, 'text-danger');
+                    } else if (result.status === 'lobby') {
+                        setJoinInfo(`Room "${result.roomName}" · ${result.playerCount}/${result.maxPlayers} pemain menunggu`, 'text-success');
                     } else if (result.status === 'playing') {
                         setJoinInfo(`Room "${result.roomName}" sudah mulai main, tidak bisa bergabung lagi.`, 'text-danger');
                     } else {

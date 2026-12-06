@@ -224,6 +224,7 @@
         const gameScreenUrl = "{{ route('game.game-screen', ['roomCode' => $currentRoom['code']]) }}";
         const playerListArea = $("div#player-list-area");
         const playerCountText = $("#playerCountText");
+        const maxPlayers = @json($maxPlayers);
         const startGameButton = $("#startGameButton");
         const startGameHint = $("#startGameHint");
 
@@ -599,7 +600,7 @@
 
         function renderPlayers(players) {
             playerListArea.empty();
-            playerCountText.text(`(${players.length})`);
+            playerCountText.text(`(${players.length}/${maxPlayers})`);
 
             players.forEach(player => {
                 const badges = $("<div>").addClass("d-flex flex-wrap gap-1 mt-1");

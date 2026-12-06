@@ -1,11 +1,15 @@
 <?php
 
+use App\Http\Controllers\AccountController;
+use App\Http\Controllers\AdminPackController;
+use App\Http\Controllers\AdminUserController;
 use App\Http\Controllers\AuthController;
 use App\Http\Controllers\GameController;
 use App\Http\Controllers\MainController;
 use App\Http\Controllers\ManagePackController;
 use App\Services\UserPacks;
 use App\Services\RoomStore;
+use App\Services\UserStore;
 use Illuminate\Support\Facades\Route;
 
 Route::get('/', [MainController::class, 'main_menu_index'])->name('main-menu');
@@ -26,6 +30,32 @@ Route::post('/logout', [AuthController::class, 'logout'])->name('logout');
 Route::middleware('throttle:username-tools')->group(function () {
     Route::get('/username-suggestions', [AuthController::class, 'username_suggestions'])->name('username-suggestions');
     Route::get('/username-check', [AuthController::class, 'username_check'])->name('username-check');
+});
+
+// Pengaturan akun (dropdown akun di header): nama tampilan dan password
+Route::name('account.')->prefix('settings')->middleware('auth')->group(function () {
+    Route::get('/', [AccountController::class, 'settings'])->name('settings');
+    Route::middleware('throttle:auth-forms')->group(function () {
+        Route::post('/display-name', [AccountController::class, 'update_display_name'])->name('display-name');
+        Route::post('/password', [AccountController::class, 'update_password'])->name('password');
+    });
+});
+
+// Admin Panel: hanya akun dengan "role": "admin" (middleware admin). Packs = periksa / verifikasi / sembunyikan / hapus pack,
+// Users = daftar akun dan ganti password pemain.
+Route::name('admin.')->prefix('admin')->middleware(['auth', 'admin'])->group(function () {
+    Route::get('/', fn () => redirect()->route('admin.packs'))->name('index');
+    Route::get('/packs', [AdminPackController::class, 'index'])->name('packs');
+    Route::prefix('packs/{packId}')->where(['packId' => UserPacks::FILE_ID_PATTERN])->name('packs.')->group(function () {
+        Route::get('/', [AdminPackController::class, 'show'])->name('show');
+        Route::post('/verify', [AdminPackController::class, 'verify'])->name('verify');
+        Route::post('/unverify', [AdminPackController::class, 'unverify'])->name('unverify');
+        Route::post('/hide', [AdminPackController::class, 'hide'])->name('hide');
+        Route::post('/unhide', [AdminPackController::class, 'unhide'])->name('unhide');
+        Route::post('/delete', [AdminPackController::class, 'destroy'])->name('delete');
+    });
+    Route::get('/users', [AdminUserController::class, 'index'])->name('users');
+    Route::post('/users/{userId}/password', [AdminUserController::class, 'update_password'])->where('userId', UserStore::ID_PATTERN)->name('users.password');
 });
 
 // Pack kata buatan pemain ("Unggah Pack Kata!"), harus masuk akun. Tiap akun hanya bisa mengubah pack miliknya sendiri.

@@ -72,6 +72,9 @@
         .main-content-inner {
             margin-block: auto;
         }
+        .main-content-full {
+            overflow: hidden;
+        }
         /* Akun di kanan atas header */
         .header-account-toggle {
             max-width: 100%;
@@ -152,6 +155,10 @@
                                     @endif
                                 </div>
                                 <hr class="dropdown-divider">
+                                @if (auth()->user()->isAdmin())
+                                    <a href="{{ route('admin.packs') }}" class="dropdown-item"><i class="bi bi-shield-lock pe-2"></i>Admin Panel</a>
+                                @endif
+                                <a href="{{ route('account.settings') }}" class="dropdown-item"><i class="bi bi-gear pe-2"></i>Pengaturan</a>
                                 <form method="POST" action="{{ route('logout') }}" class="m-0">
                                     @csrf
                                     <button type="submit" class="dropdown-item"><i class="bi bi-box-arrow-right pe-2"></i>Keluar</button>
@@ -168,11 +175,19 @@
                 </div>
             </div>
         </div>
-        <div class="w-100 bg-light main-content-area flex-grow-1 d-flex flex-column py-2">
-            <div class="main-content-inner w-100 d-flex flex-column align-items-center">
-                @yield('content')
+        @hasSection('full-content')
+            {{-- Halaman dengan tata letak sendiri yang mengisi seluruh area tengah dan mengatur scroll-nya sendiri
+                 (misal Admin Panel dengan menu samping) --}}
+            <div class="w-100 bg-light main-content-area main-content-full flex-grow-1 d-flex">
+                @yield('full-content')
             </div>
-        </div>
+        @else
+            <div class="w-100 bg-light main-content-area flex-grow-1 d-flex flex-column py-2">
+                <div class="main-content-inner w-100 d-flex flex-column align-items-center">
+                    @yield('content')
+                </div>
+            </div>
+        @endif
         <div class="w-100 bg-secondary-subtle main-footer-area d-flex align-items-center gap-2 py-1 px-3 rounded-bottom-4">
             <button type="button" class="btn btn-link btn-sm p-0 fw-bold text-decoration-none flex-shrink-0" onclick="displayGameRules();"><i class="bi bi-book pe-1"></i>Game Rules</button>
             <div class="flex-grow-1" style="min-width: 0;">
@@ -338,24 +353,24 @@
     <script src="{{ asset('js/jquery-4.0.0.min.js') }}"></script>
     <script src="{{ asset('js/sweetalert2.all.min.js') }}"></script>
     <script>
+        // Pesan error / berhasil bisa berisi nama room atau nama pack buatan pemain, jadi dikirim sebagai data JSON
+        // dan dimasukkan dengan .text(). Jangan ditulis langsung ke dalam string JS `...` (bisa menjalankan ${...}).
         @if ($errors->any())
-            Swal.fire({
-                icon: 'error',
-                title: 'Terjadi Kesalahan',
-                theme: 'bootstrap-5',
-                customClass: {
-                    confirmButton: 'btn btn-primary',
-                },
-                html: `
-                        <div class="d-flex w-100 justify-content-center m-0 p-0">
-                            <ul>
-                            @foreach ($errors->all() as $error)
-                                <li><p class="m-0 mb-1 text-start">{{ $error }}</p></li>
-                            @endforeach
-                            </ul>
-                        </div>
-                `
-            });
+            (function () {
+                const list = $('<ul class="m-0">');
+                @json($errors->all()).forEach((message) => {
+                    list.append($('<li>').append($('<p class="m-0 mb-1 text-start">').text(message)));
+                });
+                Swal.fire({
+                    icon: 'error',
+                    title: 'Terjadi Kesalahan',
+                    theme: 'bootstrap-5',
+                    customClass: {
+                        confirmButton: 'btn btn-primary',
+                    },
+                    html: $('<div class="d-flex w-100 justify-content-center m-0 p-0">').append(list)[0],
+                });
+            })();
         @endif
 
         @if (session('success'))
@@ -366,11 +381,7 @@
                 customClass: {
                     confirmButton: 'btn btn-primary',
                 },
-                html: `
-                        <div class="d-flex w-100 justify-content-center m-0 p-0">
-                            <p class="m-0 my-2">{{ session('success') }}</p>
-                        </div>
-                `
+                html: $('<div class="d-flex w-100 justify-content-center m-0 p-0">').append($('<p class="m-0 my-2">').text(@json(session('success'))))[0],
             });
         @endif
 

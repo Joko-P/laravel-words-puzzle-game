@@ -17,6 +17,29 @@ class RoomPlayers
 {
     public const NAME_MAX = 20;
 
+    // Pilihan jumlah pemain maksimal saat membuat room. Room lama tanpa "maxPlayers" dianggap MAX_PLAYERS_LIMIT.
+    public const MAX_PLAYERS_OPTIONS = [2, 4, 6, 8, 12, 16, 20, 24];
+    public const MAX_PLAYERS_DEFAULT = 8;
+    public const MAX_PLAYERS_LIMIT = 24;
+
+    public static function maxPlayers(array $room): int
+    {
+        $max = $room['maxPlayers'] ?? null;
+
+        return in_array($max, self::MAX_PLAYERS_OPTIONS, true) ? $max : self::MAX_PLAYERS_LIMIT;
+    }
+
+    // Jumlah pemain yang masih ada di room (yang keluar / dikeluarkan di tengah game tidak dihitung)
+    public static function activeCount(array $room): int
+    {
+        return count(array_filter($room['playersList'] ?? [], fn ($player) => empty($player['leftAt'])));
+    }
+
+    public static function isFull(array $room): bool
+    {
+        return self::activeCount($room) >= self::maxPlayers($room);
+    }
+
     // Dipakai saat buat room dan gabung room
     public static function validationRules(): array
     {

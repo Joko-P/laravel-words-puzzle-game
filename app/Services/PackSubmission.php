@@ -252,6 +252,16 @@ class PackSubmission
             'verified' => false,
             'tags' => $data['tags'],
         ];
+        // Pack yang disembunyikan admin tetap tersembunyi walaupun diperbaiki pembuatnya; hanya admin yang bisa
+        // menampilkannya lagi (lihat AdminPackController). Alasan dan waktunya ikut disimpan.
+        if (($existing['hidden'] ?? false) === true) {
+            $pack['hidden'] = true;
+            foreach (['hiddenReason', 'hiddenAt'] as $key) {
+                if (is_string($existing[$key] ?? null)) {
+                    $pack[$key] = $existing[$key];
+                }
+            }
+        }
         if ($icon !== null) {
             $pack['icon'] = $icon;
         }

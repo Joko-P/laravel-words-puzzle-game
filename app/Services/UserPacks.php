@@ -27,16 +27,30 @@ class UserPacks
 {
     public const ID_PATTERN = '[a-z0-9]+(?:-[a-z0-9]+)*';
     public const MAX_PACKS_PER_USER = 16;
+    // Nama file pack mana pun (termasuk yang ditulis manual), dipakai halaman admin. Lebih longgar dari ID_PATTERN.
+    public const FILE_ID_PATTERN = '[A-Za-z0-9][A-Za-z0-9_-]{0,99}';
+    // Key lock untuk pack yang ditulis manual (tanpa authorId), lihat withLock()
+    public const MANUAL_LOCK = 'manual-packs';
 
     public static function isValidId($id): bool
     {
         return is_string($id) && strlen($id) <= 60 && preg_match('/^' . self::ID_PATTERN . '$/', $id) === 1;
     }
 
+    public static function isFileId($id): bool
+    {
+        return is_string($id) && preg_match('/^' . self::FILE_ID_PATTERN . '$/', $id) === 1;
+    }
+
+    public static function exists(string $id): bool
+    {
+        return self::isFileId($id) && is_file(self::file($id));
+    }
+
     // Isi JSON pack (mentah, belum dinormalisasi), atau null kalau tidak ada / rusak
     public static function read(string $id): ?array
     {
-        if (!self::isValidId($id)) {
+        if (!self::isFileId($id)) {
             return null;
         }
         $file = self::file($id);
@@ -105,6 +119,19 @@ class UserPacks
             throw new RuntimeException('Id pack tidak valid.');
         }
 
+        self::writeJson($id, $pack);
+    }
+
+    /**
+     * Tulis isi pack apa adanya (array, atau object dari json_decode tanpa assoc supaya {} dan [] tidak tertukar).
+     * Dipakai juga oleh halaman admin untuk pack yang ditulis manual.
+     */
+    public static function writeJson(string $id, array|object $pack): void
+    {
+        if (!self::isFileId($id)) {
+            throw new RuntimeException('Id pack tidak valid.');
+        }
+
         $file = self::file($id);
         $tmp = $file . '.tmp';
         $json = json_encode($pack, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
@@ -159,11 +186,31 @@ class UserPacks
             throw new RuntimeException('Akun tidak valid.');
         }
 
+        return self::withLock($userId, $fn);
+    }
+
+    /**
+     * Lock untuk sebuah pack: pack buatan pemain memakai lock akun pembuatnya (sama dengan form Pack Kataku),
+     * pack yang ditulis manual memakai satu lock bersama (MANUAL_LOCK).
+     */
+    public static function lockKeyFor(?array $rawPack): string
+    {
+        $authorId = $rawPack['authorId'] ?? null;
+
+        return UserStore::isValidId($authorId) ? $authorId : self::MANUAL_LOCK;
+    }
+
+    public static function withLock(string $key, callable $fn): mixed
+    {
+        if ($key !== self::MANUAL_LOCK && !UserStore::isValidId($key)) {
+            throw new RuntimeException('Key lock pack tidak valid.');
+        }
+
         $dir = storage_path('app' . DIRECTORY_SEPARATOR . 'private' . DIRECTORY_SEPARATOR . 'pack-locks');
         if (!is_dir($dir)) {
             @mkdir($dir, 0775, true);
         }
-        $handle = @fopen($dir . DIRECTORY_SEPARATOR . $userId . '.lock', 'c');
+        $handle = @fopen($dir . DIRECTORY_SEPARATOR . $key . '.lock', 'c');
         if ($handle === false || !flock($handle, LOCK_EX)) {
             throw new RuntimeException('Gagal mengunci data pack akun ini.');
         }

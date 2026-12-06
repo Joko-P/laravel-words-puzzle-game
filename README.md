@@ -44,6 +44,20 @@ If every page fails with `Cannot instantiate interface RecursiveIterator` after 
 
 Every pack a player saves is "Belum Diverifikasi" until an admin checks it. By default every host can still pick these packs (fine when playing with friends). If strangers use your server, set `GAME_HIDE_UNVERIFIED_PACKS=true` in `.env`. Then an unverified pack can only be picked by the player who made it. Packs without `"verified": true` (including hand-written ones) count as unverified too.
 
+### Admin Panel
+
+To make an account an admin, open its file in `storage/app/private/users/<id>.json` and change `"role": "user"` to `"role": "admin"`. The account dropdown (top right) then shows **Admin Panel** (`/admin`):
+
+- **Packs**: every pack file, including hand-written and broken ones. Open a pack to check all its words, descriptions, links, images and hints, then:
+  - **Verifikasi** / **Batalkan Verifikasi**;
+  - **Sembunyikan** with a reason: nobody can pick the pack in the lobby anymore. Its maker sees the reason in "Pack Kataku" and can fix the pack, but it stays hidden until an admin shows it again (**Tampilkan Lagi**, or **Verifikasi & Tampilkan**);
+  - **Hapus**: deletes the pack file and its images from disk.
+
+  Verifying or hiding a hand-written pack rewrites its JSON file with 4-space indentation; only the status fields change.
+- **Users**: every account. There's no "forgot password" feature, so an admin can set a new password for a player here (all of that player's devices get logged out).
+
+Every account can change its display name and password under **Pengaturan** in the same dropdown.
+
 ## Another Credits Section
 Here are the credits section for what other components I used to make this game :
 1. [Laravel 13](https://github.com/laravel/laravel)

@@ -16,8 +16,8 @@ use Illuminate\Support\Facades\RateLimiter;
  */
 class AuthController extends Controller
 {
-    private const PASSWORD_MIN = 8;
-    private const PASSWORD_MAX = 72; // batas bcrypt
+    private const PASSWORD_MIN = UserStore::PASSWORD_MIN;
+    private const PASSWORD_MAX = UserStore::PASSWORD_MAX;
     private const LOGIN_ATTEMPTS_PER_MINUTE = 5;
 
     public function register(Request $request)

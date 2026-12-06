@@ -30,6 +30,10 @@
         -webkit-box-orient: vertical;
         overflow: hidden;
     }
+    .pack-hidden-reason {
+        white-space: pre-line;
+        overflow-wrap: anywhere;
+    }
     .min-w-0 {
         min-width: 0;
     }
@@ -68,7 +72,7 @@
         <div class="row g-2 row-cols-1 row-cols-lg-2">
             @foreach ($packs as $pack)
                 <div class="col">
-                    <div class="h-100 d-flex flex-row align-items-start gap-3 p-3 border border-dark-subtle rounded-3 bg-white">
+                    <div class="h-100 d-flex flex-row align-items-start gap-3 p-3 border rounded-3 bg-white {{ $pack['hidden'] ? 'border-danger border-2' : 'border-dark-subtle' }}">
                         @if ($pack['icon']['url'])
                             <div class="pack-icon border" aria-hidden="true"><img src="{{ $pack['icon']['url'] }}" alt=""></div>
                         @else
@@ -76,12 +80,21 @@
                         @endif
                         <div class="flex-grow-1 min-w-0">
                             <p class="m-0 fw-bold text-truncate" title="{{ $pack['name'] }}">{{ $pack['name'] }}</p>
-                            @if ($pack['verified'])
+                            @if ($pack['hidden'])
+                                <div class="small fw-semibold text-danger"><i class="bi bi-eye-slash-fill pe-1"></i>Disembunyikan</div>
+                            @elseif ($pack['verified'])
                                 <div class="small fw-semibold text-success"><i class="bi bi-patch-check-fill pe-1"></i>Terverifikasi</div>
                             @else
                                 <div class="small fw-semibold text-warning-emphasis"><i class="bi bi-exclamation-triangle-fill text-warning pe-1"></i>Belum Diverifikasi</div>
                             @endif
                             <p class="m-0 small text-muted">{{ $pack['wordCount'] }} kata{{ $pack['updatedAt'] ? ' · diubah ' . $pack['updatedAt'] : '' }}</p>
+                            @if ($pack['hidden'])
+                                <div class="alert alert-danger small py-2 px-2 mt-2 mb-0">
+                                    <p class="m-0 fw-semibold">Disembunyikan oleh admin, jadi tidak bisa dipilih di lobby.</p>
+                                    <p class="m-0 pack-hidden-reason">Alasan: {{ $pack['hiddenReason'] ?? '(tidak ada alasan)' }}</p>
+                                    <p class="m-0 mt-1">Kamu boleh memperbaikinya lewat Edit. Pack tetap tersembunyi sampai admin memeriksanya lagi.</p>
+                                </div>
+                            @endif
                             @if ($pack['description'])
                                 <p class="m-0 mt-1 small pack-desc-clamp" title="{{ $pack['description'] }}">{{ $pack['description'] }}</p>
                             @endif
@@ -106,7 +119,7 @@
         $(".delete-pack-form").on('submit', function(event) {
             event.preventDefault();
             const form = this;
-            const name = $(form).data('pack-name');
+            const name = $(form).attr('data-pack-name');
             Swal.fire({
                 title: 'Hapus pack ini?',
                 // text (bukan html), karena nama pack diisi pemain

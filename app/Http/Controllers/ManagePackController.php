@@ -30,6 +30,8 @@ class ManagePackController extends Controller
             'name' => $pack['name'],
             'description' => $pack['description'],
             'verified' => $pack['verified'],
+            'hidden' => $pack['hidden'],
+            'hiddenReason' => $pack['hiddenReason'],
             'wordCount' => count($pack['words']),
             'icon' => $pack['icon'],
             'updatedAt' => $pack['updatedAt'],
@@ -217,6 +219,8 @@ class ManagePackController extends Controller
                 'tags' => array_values(array_filter((array) ($pack['tags'] ?? []), 'is_string')),
                 'icon' => $meta['icon'] ?? null,
                 'verified' => ($pack['verified'] ?? false) === true,
+                'hidden' => $meta['hidden'] ?? false,
+                'hiddenReason' => $meta['hiddenReason'] ?? null,
                 'words' => $words,
             ];
         }
