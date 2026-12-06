@@ -13,7 +13,7 @@ This game works pretty much similar to how Magic the Noah's version, there will 
 ## The Game Rules
 The players can either guess a letter or the whole sentence.
 - If guessing a letter
-  - If guessed correctly, the reward is 25 + (100 / amount of guessed letter revealed). So, for example, if a player guessed letter 'A' and there were 5 'A' revealed, then the score would be 25 + (100 / 5) = 45.
+  - If guessed correctly, the reward is 25 + (100 / amount of guessed letter revealed). So, for example, if a player guessed letter 'A' and there were 5 'A' revealed, then the score would be 25 + (100 / 5) = 45. Copies already opened by the Reveal item don't count.
   - If guessed incorrectly, immediate -25
   - I honestly don't knnow if it's balanced or not. I tried to make it so that common letters are worth less than rare letters. But this depends on the sentence itself. I probably should've made sentence-based scoring. Probably will implement in the future.
 - If guessing the whole sentence
@@ -62,7 +62,7 @@ Every account can change its display name and password under **Pengaturan** in t
 
 When the host leaves **Toko Item** on (lobby, "Pengaturan Lainnya"), players can spend their points on items while it's not their turn, then use them from the **Item** tab on the right side of the game screen. The host also picks how many items a player may hold (default 3).
 
-Items include point boosters (Safety Net, Double Point and its cheap knockoff), Half Point to sabotage another player, and turn-order items: Reverse (flip the turn direction), Block (skip the next player), Shuffle (reshuffle the order) and Targeted Block (skip any player's next turn). Reverse, Block and Shuffle can only be used on your own turn, one per turn.
+Items include point boosters (Safety Net, Double Point and its cheap knockoff), Half Point to sabotage another player, and turn-order items: Reverse (flip the turn direction), Block (skip the next player), Shuffle (reshuffle the order) and Targeted Block (skip any player's next turn). Reverse, Block and Shuffle can only be used on your own turn, one per turn. There are also two special items for your own turn: Reveal (opens a few random letters, no points, you keep your turn) and Steal (spin a wheel that every player watches, and steal that many points from another player; it ends your turn). The Steal wheel's slices and chances are in `steal_wheel` in `config/shop.php`.
 
 Every item's name, description, price and icon is in `config/shop.php`, so prices are easy to tune. Item icons are in `public/images/item-icons/` (one SVG per item, named after the item); replace a file to change its icon. If you use `php artisan config:cache`, run it again after editing `config/shop.php`.
 

@@ -311,11 +311,12 @@
                                 Nilai akhir dihitung dengan 25 + (100 / jumlah huruf/angka ditebak)<br>
                                 Contoh, jika menebak huruf 'A' dan ada 5 huruf 'A' yang muncul, maka skor yang didapat : 25 + (100 / 5) => <b>45</b>.<br>
                                 Contoh lain jika menebak huruf 'W' dan ada 2 huruf yang muncul, maka skor yang didapat : 25 + (100 / 2) => <b>75</b>.<br>
+                                Huruf yang sudah dibuka item Reveal tidak ikut dihitung, hanya yang masih tersembunyi.<br>
                                 <b>Namun jika huruf/angka yang ditebak tidak ada di kalimat, maka -25 poin</b>.
                             </li>
                             <li>
                                 <b>Jika menebak kalimat</b>, akan ada skor dasar 100 dan skor 20 per-huruf.<br>
-                                Jika tebakan <span class="text-success fw-bold">benar</span>, maka skor yang didapat 100 + (sisa huruf * 20).<br>
+                                Jika tebakan <span class="text-success fw-bold">benar</span>, maka skor yang didapat 100 + (sisa huruf * 20). Sisa huruf = huruf yang masih tersembunyi.<br>
                                 Jika tebakan <span class="text-danger fw-bold">salah</span>, maka skor yang didapat (sisa huruf * <b>-</b>20).<br>
                             </li>
                             <li>
@@ -353,6 +354,10 @@
                                 Shuffle mengacak ulang urutan pemain (keduanya minimal 3 pemain), dan Block melewati giliran pemain berikutnya.
                                 Targeted Block melewati giliran berikutnya pemain yang kamu pilih, kapan saja. Setiap pemain hanya bisa terkena 1 blok sekaligus,
                                 dan giliran yang diblok tetap dihitung sebagai giliran (tanpa pengurangan poin).<br>
+                                <b>Reveal</b> (saat giliranmu, maksimal 1 per giliran) membuka beberapa huruf acak tanpa poin, dan giliranmu tetap jalan.
+                                Tidak bisa dipakai kalau huruf yang tersisa terlalu sedikit.<br>
+                                <b>Steal</b> (saat giliranmu) memutar roda untuk mencuri poin dari pemain yang kamu pilih (ada bagian 0 poin!),
+                                tapi giliranmu langsung selesai. Poin pemain itu tidak bisa jadi minus.<br>
                                 Isi tas pemain lain rahasia, hanya jumlahnya yang terlihat (angka merah di avatar). Setiap item yang dipakai diumumkan ke semua pemain.
                             </li>
                             <li>

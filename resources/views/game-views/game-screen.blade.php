@@ -137,6 +137,46 @@
         color: var(--bs-white);
     }
 
+    /* Roda Steal di popup jeda (lihat stealContent di JS). Penunjuk di atas, roda berputar searah jarum jam. */
+    .steal-wheel-wrap{
+        position: relative;
+        width: 13rem;
+        height: 13rem;
+        margin: 0.5rem auto;
+    }
+    .steal-wheel{
+        position: absolute;
+        inset: 0;
+        border-radius: 50%;
+        border: 0.25rem solid var(--bs-dark);
+        transform: rotate(0deg);
+        will-change: transform;
+    }
+    .steal-wheel-label{
+        position: absolute;
+        left: 50%;
+        top: 50%;
+        font-size: 0.8rem;
+        font-weight: 700;
+        line-height: 1;
+        white-space: nowrap;
+        color: var(--bs-white);
+        text-shadow: 0 0 0.2rem rgba(0, 0, 0, 0.8);
+    }
+    .steal-wheel-pointer{
+        position: absolute;
+        left: 50%;
+        top: -0.6rem;
+        transform: translateX(-50%);
+        z-index: 1;
+        width: 0;
+        height: 0;
+        border-left: 0.6rem solid transparent;
+        border-right: 0.6rem solid transparent;
+        border-top: 1.1rem solid var(--bs-danger);
+        filter: drop-shadow(0 0.1rem 0.1rem rgba(0, 0, 0, 0.4));
+    }
+
     /* ===== Laci Toko Item (partials/shop-drawer) =====
        Menempel di sisi kanan area tengah (lihat .main-content-wrapper di layout). Tertutup = digeser keluar ke kanan,
        hanya tab "pembatas buku" yang terlihat. Lebar maksimal 32rem; di layar sempit sampai tab-nya 2.5rem dari kiri. */
@@ -407,6 +447,7 @@
         var onlineIds = [];
         var lastPlayersTurn = [];
         var guessedLetters = [];
+        var currentMasked = '';      // kalimat ronde ini dari server (huruf tersembunyi = "_")
         var hintsState = { revealed: [], total: 0, penalty: 0, can_reveal: false };
 
         // Polling
@@ -572,6 +613,7 @@
             const roundData = gameSessionData.roundsData;
             const latestRound = roundData[Object.keys(roundData).at(-1)];
             guessedLetters = latestRound ? latestRound.guessedLetters : [];
+            currentMasked = latestRound ? String(latestRound.currentWord || '') : '';
 
             $("title").text(`Round ${gameSessionData.currentRound}, Turn ${result.current_turn} - {{ config('app.name', 'Laravel') }}`);
             $("#header-screen-title").html(`
@@ -657,6 +699,8 @@
                 // Tanpa animasi tutup: animasi bawaan bisa membuat popup masih terlihat
                 // beberapa detik setelah jeda selesai, menutupi giliran berikutnya
                 hideClass: { popup: '' },
+                didOpen: content.onOpen, // misal memutar roda Steal
+                backdrop: content.backdrop || true,
             }).then(() => {
                 breakPopupOpen = false;
                 if (gameOver) {
@@ -701,6 +745,10 @@
                 return { icon: 'success', title: 'Kalimat Berhasil Ditebak!', body: body };
             }
 
+            if (br.type === 'steal') {
+                return stealContent(br, body, line, nextLine);
+            }
+
             if (br.type === 'game_ended') {
                 body.append(line().append('Host ', $("<b>").text(who(br.playerId, br.playerName)), ' mengakhiri game.'));
                 if (br.answer) {
@@ -722,6 +770,85 @@
             // game_start
             body.append(nextLine());
             return { icon: 'info', title: `Ronde ${br.roundNumber || 1} dimulai!`, body: body };
+        }
+
+        /*
+         * Popup Steal: roda (bagian-bagiannya dari config/shop.php, besar sesuai weight) berputar sampai bagian yang
+         * dipilih server ada di bawah penunjuk, lalu hasilnya muncul. Layar yang membuka popup terlambat memutar lebih
+         * cepat, supaya hasilnya tetap terlihat sebelum jeda selesai.
+         */
+        function stealContent(br, body, line, nextLine) {
+            const slices = shopCatalog.stealWheel || [];
+            const total = slices.reduce((sum, slice) => sum + slice.weight, 0) || 1;
+            const colors = ['#0d6efd', '#198754', '#fd7e14', '#6f42c1', '#d63384', '#20c997', '#dc3545', '#0dcaf0'];
+            const thief = who(br.playerId, br.playerName);
+            const target = who(br.targetId, br.targetName);
+
+            // Warna tiap bagian (bagian 0 poin selalu abu-abu gelap) dan sudutnya, mulai dari atas searah jarum jam
+            let angle = 0;
+            let colorIndex = 0;
+            const stops = [];
+            const wheel = $("<div>").addClass("steal-wheel");
+            const centers = slices.map(slice => {
+                const size = slice.weight / total * 360;
+                const isZero = slice.label === '0';
+                const color = isZero ? '#343a40' : colors[colorIndex++ % colors.length];
+                stops.push(`${color} ${angle}deg ${angle + size}deg`);
+                const center = angle + size / 2;
+                // Teks searah jari-jari roda, supaya muat di bagian yang sempit
+                wheel.append($("<span>").addClass("steal-wheel-label").css('transform', `translate(-50%, -50%) rotate(${center}deg) translateY(-4.4rem) rotate(90deg)`).text(slice.label));
+                angle += size;
+                return { center, size };
+            });
+            wheel.css('background', `conic-gradient(${stops.join(', ')})`);
+
+            body.append(line('mb-2').append($("<b>").text(capitalize(thief)), ' memutar roda untuk mencuri dari ', $("<b>").text(target), '...'));
+            body.append($("<div>").addClass("steal-wheel-wrap").append($("<div>").addClass("steal-wheel-pointer"), wheel));
+
+            const result = $("<div>").addClass("d-flex flex-column align-items-center invisible");
+            if (br.amount > 0) {
+                const resultText = br.targetId === myId
+                    ? `${capitalize(thief)} mencuri ${br.amount} poin darimu!`
+                    : `${capitalize(thief)} mencuri ${br.amount} poin dari ${target}!`;
+                result.append(line('mt-2 fw-bold fs-5 text-danger').text(resultText));
+                if (br.wheelAmount > br.amount) {
+                    const wheelText = String(br.sliceLabel).includes('%') ? `${br.sliceLabel} (${br.wheelAmount} poin)` : `${br.wheelAmount} poin`;
+                    result.append(line('small').text(`Roda: ${wheelText}, tapi ${target} cuma punya ${br.amount} poin.`));
+                }
+            } else {
+                result.append(line('mt-2 fw-bold fs-5').text('Zonk! Tidak ada poin yang dicuri.'));
+            }
+            result.append(nextLine());
+            body.append(result);
+
+            const chosen = centers[br.slice] || { center: 0, size: 0 };
+            // Berhenti sedikit acak di dalam bagian yang dipilih, setelah beberapa putaran penuh
+            const jitter = (Math.random() - 0.5) * chosen.size * 0.6;
+            const finalRotation = 360 * 5 - chosen.center - jitter;
+            const spinMs = Math.max(0, Math.min(4000, br.remainingMs - 2200));
+
+            return {
+                icon: undefined,
+                title: 'Steal!',
+                body: body,
+                // Latar hampir gelap total, supaya skor baru di papan tidak membocorkan hasil roda sebelum berhenti.
+                // Sengaja tanpa blur (filter / backdrop-filter): di layar HP popup-nya ikut jadi tembus pandang.
+                backdrop: 'rgba(33, 37, 41, 0.95)',
+                onOpen: () => {
+                    if (spinMs < 300) {
+                        wheel.css('transform', `rotate(${finalRotation}deg)`);
+                        result.removeClass('invisible');
+                        return;
+                    }
+                    wheel.css('transition', `transform ${spinMs}ms cubic-bezier(0.15, 0.6, 0.2, 1)`);
+                    requestAnimationFrame(() => requestAnimationFrame(() => wheel.css('transform', `rotate(${finalRotation}deg)`)));
+                    setTimeout(() => result.removeClass('invisible'), spinMs);
+                },
+            };
+        }
+
+        function capitalize(text) {
+            return text ? text.charAt(0).toUpperCase() + text.slice(1) : text;
         }
 
         function showEventToast(event) {
@@ -750,6 +877,8 @@
                     text = event.direction === -1 ? 'Urutan giliran dibalik!' : 'Urutan giliran kembali normal!';
                 } else if (event.item === 'shuffle') {
                     text = 'Urutan pemain diacak!';
+                } else if (event.item === 'reveal') {
+                    text = `${event.revealedCount} huruf terbuka!`;
                 }
             } else if (event.type === 'hint') {
                 title = `${event.playerName} membuka hint ${event.hintNumber}/${event.hintsTotal} (${event.points < 0 ? `${event.points} poin` : 'gratis'})`;
@@ -1163,6 +1292,7 @@
         var shopActiveTab = 'shop';
         var shopTargetPickerFor = null; // key item yang sedang memilih target
         var shopRenderKey = null;       // supaya isi laci tidak dibuat ulang kalau tidak ada yang berubah
+        const turnItems = ['reverse', 'block', 'shuffle']; // item giliran: maksimal 1 per giliran
 
         function itemName(key) {
             return shopItemsByKey[key] ? shopItemsByKey[key].name : key;
@@ -1258,7 +1388,7 @@
             $("#shopPane").toggleClass('d-none', shopActiveTab !== 'shop');
             $("#itemsPane").toggleClass('d-none', shopActiveTab !== 'items');
 
-            const key = JSON.stringify([shopState, shopActiveTab, shopTargetPickerFor, shopActionRunning, isMyTurn, breakPopupOpen, nextPlayerId,
+            const key = JSON.stringify([shopState, shopActiveTab, shopTargetPickerFor, shopActionRunning, isMyTurn, breakPopupOpen, nextPlayerId, currentMasked,
                 lastPlayersTurn.map(p => [p.id, p.name, !!p.leftAt, p.effects || null])]);
             if (key === shopRenderKey) {
                 return;
@@ -1369,12 +1499,19 @@
                     const picker = $("<div>").addClass("w-100 d-flex flex-column gap-1");
                     picker.append($("<span>").addClass("small fw-semibold").text('Pakai ke siapa?'));
                     targets.forEach(player => {
-                        const alreadyBlocked = key === 'targeted_block' && player.effects && player.effects.block;
+                        // Targeted Block: yang sudah akan diblok tidak bisa dipilih. Steal: yang poinnya 0 atau kurang.
+                        let note = '';
+                        if (key === 'targeted_block' && player.effects && player.effects.block) {
+                            note = ' (sudah akan diblok)';
+                        } else if (key === 'steal') {
+                            note = player.score > 0 ? ` (${player.score} poin)` : ' (tidak ada poin)';
+                        }
+                        const blockedTarget = note !== '' && !(key === 'steal' && player.score > 0);
                         picker.append($("<button>").attr('type', 'button')
                             .addClass("btn btn-sm btn-outline-danger text-start shop-use-button")
                             .attr('data-item', key).attr('data-target', player.id)
-                            .prop('disabled', shopActionRunning || !!alreadyBlocked)
-                            .text(player.name + (alreadyBlocked ? ' (sudah akan diblok)' : '')));
+                            .prop('disabled', shopActionRunning || blockedTarget)
+                            .text(player.name + note));
                     });
                     if (!targets.length) {
                         picker.append($("<span>").addClass("small text-muted").text('Tidak ada pemain lain.'));
@@ -1408,8 +1545,20 @@
             if (!isMyTurn || breakPopupOpen) {
                 return 'Hanya saat giliranmu';
             }
-            if (shopState.turn_item_used) {
+            if (turnItems.includes(item.key) && shopState.turn_item_used) {
                 return 'Sudah pakai item giliran';
+            }
+            if (item.key === 'reveal') {
+                if ((shopState.used_this_turn || []).includes('reveal')) {
+                    return 'Sudah dipakai giliran ini';
+                }
+                // Sama dengan aturan server: huruf tersembunyi harus lebih banyak dari jumlah yang dibuka
+                const letters = currentMasked.replace(/ /g, '').length;
+                const hidden = (currentMasked.match(/_/g) || []).length;
+                const amount = Math.min(shopCatalog.reveal.max, Math.max(1, Math.ceil(letters * shopCatalog.reveal.percent / 100)));
+                if (hidden <= amount) {
+                    return 'Sisa huruf terlalu sedikit';
+                }
             }
             if ((item.key === 'reverse' || item.key === 'shuffle') && shopState.active_players <= 2) {
                 return 'Minimal 3 pemain';
@@ -1479,6 +1628,13 @@
                     data.target = $(this).attr('data-target');
                 }
                 shopRequest(shopUseUrl, data, function(result) {
+                    if (result.state === 'steal') {
+                        return; // hasilnya tampil di popup roda (jeda Steal)
+                    }
+                    if (result.revealedCount) {
+                        showShopToast(`${result.itemName}: ${result.revealedCount} huruf terbuka`);
+                        return;
+                    }
                     showShopToast(result.targetName ? `${result.itemName} dipakai ke ${result.targetName}` : `${result.itemName} dipakai`);
                 });
             });

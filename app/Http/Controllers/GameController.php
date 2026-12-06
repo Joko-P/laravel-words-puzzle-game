@@ -29,6 +29,7 @@ class GameController extends Controller
     private const ROUND_BREAK_MS = 4000;   // popup kalimat yang benar setelah ronde selesai
     private const TIMEOUT_BREAK_MS = 2500; // pemberitahuan waktu giliran habis
     private const END_BREAK_MS = 3000;     // host mengakhiri game, sebelum semua layar pindah ke hasil akhir
+    private const STEAL_BREAK_MS = 6500;   // roda Steal berputar (sekitar 4 detik) lalu hasilnya
     private const EVENTS_KEPT = 30;        // event terakhir yang disimpan di room (lihat addEvent)
 
     protected $mainService;
@@ -479,7 +480,7 @@ class GameController extends Controller
 
     /**
      * Catat 1 aksi di turnLog ronde, untuk ringkasan di game over screen.
-     * $type: 'letter' | 'sentence' | 'hint' | 'timeout' | 'left' | 'kicked' | 'skipped' | 'blocked' | 'item'.
+     * $type: 'letter' | 'sentence' | 'hint' | 'timeout' | 'left' | 'kicked' | 'skipped' | 'blocked' | 'item' | 'steal'.
      * $correct null kalau tidak relevan (hint / timeout). $extra: data tambahan, misal efek item
      * (basePoints, modifiers, consumed) atau targetId untuk item.
      */
@@ -682,21 +683,40 @@ class GameController extends Controller
                 'my_effects' => ItemEffects::effects($myPlayer),
                 // Item giliran (Reverse / Block / Shuffle) sudah dipakai di giliran ini, dan jumlah pemain yang masih ada
                 'turn_item_used' => $this->turnItemUsedThisTurn($room, $me),
+                'used_this_turn' => $this->itemsUsedThisTurn($room, $me),
                 'active_players' => $this->activePlayerCount($room),
             ],
         ];
     }
 
-    // Kalimat dengan huruf yang belum ditebak diganti "_" (spasi tetap), misal "B_D_ _A__"
+    // Kalimat dengan huruf yang belum ditebak / dibuka Reveal diganti "_" (spasi tetap), misal "B_D_ _A__"
     private function maskedWord(array $round): string
     {
-        $guessed = $round['guessedLetters'] ?? [];
+        $hidden = array_flip($this->hiddenPositions($round));
         $masked = '';
-        foreach (str_split((string) ($round['currentWord'] ?? '')) as $char) {
-            $masked .= ($char === ' ' || in_array($char, $guessed, true)) ? $char : '_';
+        foreach (str_split((string) ($round['currentWord'] ?? '')) as $position => $char) {
+            $masked .= isset($hidden[$position]) ? '_' : $char;
         }
 
         return $masked;
+    }
+
+    /**
+     * Posisi (index di currentWord, spasi ikut dihitung) huruf/angka yang masih tersembunyi: belum ditebak dan belum
+     * dibuka Reveal (revealedPositions). Dipakai untuk kalimat yang ditampilkan, skor tebakan dan Reveal.
+     */
+    private function hiddenPositions(array $round): array
+    {
+        $guessed = $round['guessedLetters'] ?? [];
+        $revealed = array_flip(array_map('intval', (array) ($round['revealedPositions'] ?? [])));
+        $hidden = [];
+        foreach (str_split((string) ($round['currentWord'] ?? '')) as $position => $char) {
+            if ($char !== ' ' && !isset($revealed[$position]) && !in_array($char, $guessed, true)) {
+                $hidden[] = $position;
+            }
+        }
+
+        return $hidden;
     }
 
     private function nowMs(): int
@@ -1404,12 +1424,20 @@ class GameController extends Controller
                 $targetId = null;
             }
 
+            if ($key === 'steal') {
+                // Steal punya alurnya sendiri: putar roda, giliran selesai, jeda roda di semua layar
+                return $this->useSteal($room, $playerId, $targetId);
+            }
+
+            $revealed = null;
             if (in_array($key, ShopItems::TURN_ITEMS, true)) {
                 // Item urutan giliran: maksimal 1 per giliran, dan mengubah data giliran di room (bukan efek pemain)
                 if ($this->turnItemUsedThisTurn($room, $playerId)) {
                     return response()->json(['error' => 'Kamu sudah memakai item giliran di giliran ini.'], 422);
                 }
                 $error = $this->applyTurnItem($room, $playerId, $key, $item['name'], $targetId);
+            } elseif ($key === 'reveal') {
+                $error = $this->applyReveal($room, $playerId, $revealed);
             } else {
                 $error = ItemEffects::apply($room, $playerId, $key, $targetId);
             }
@@ -1417,16 +1445,12 @@ class GameController extends Controller
                 return response()->json(['error' => $error], 422);
             }
 
-            $items[$key]--;
-            if ($items[$key] <= 0) {
-                unset($items[$key]);
-            }
-            $room['playersList'][$playerId]['items'] = $items;
+            $this->takeItem($room, $playerId, $key);
 
             $round = end($room['roundsData']);
             $target = $targetId !== null ? $room['playersList'][$targetId] : null;
             $this->appendTurnLog($room, (int) $round['roundNumber'], 'item', $playerId, (int) $round['turnCount'], $key, null, 0,
-                $targetId !== null ? ['targetId' => $targetId] : []);
+                array_filter(['targetId' => $targetId, 'revealed' => $revealed], fn ($value) => $value !== null));
             $this->addEvent($room, 'item_used', [
                 'playerId' => $playerId,
                 'playerName' => $player['name'],
@@ -1435,30 +1459,151 @@ class GameController extends Controller
                 'targetId' => $targetId,
                 'targetName' => $target['name'] ?? null,
                 'direction' => $this->turnDirection($room),
+                'revealedCount' => $revealed,
             ]);
 
-            return response()->json(['success' => true, 'item' => $key, 'itemName' => $item['name'], 'targetName' => $target['name'] ?? null], 200);
+            return response()->json(['success' => true, 'item' => $key, 'itemName' => $item['name'], 'targetName' => $target['name'] ?? null, 'revealedCount' => $revealed], 200);
         });
+    }
+
+    // Kurangi 1 item dari tas pemain (setelah item berhasil dipakai)
+    private function takeItem(array &$room, string $playerId, string $key): void
+    {
+        $items = array_map('intval', (array) ($room['playersList'][$playerId]['items'] ?? []));
+        $items[$key] = ($items[$key] ?? 0) - 1;
+        if ($items[$key] <= 0) {
+            unset($items[$key]);
+        }
+        $room['playersList'][$playerId]['items'] = $items;
+    }
+
+    // Item yang sudah dipakai pemain ini di giliran yang sedang berjalan (dari turnLog ronde terakhir)
+    private function itemsUsedThisTurn(array $room, string $playerId): array
+    {
+        $round = empty($room['roundsData']) ? false : end($room['roundsData']);
+        if (!$round) {
+            return [];
+        }
+
+        $used = [];
+        foreach ($round['turnLog'] ?? [] as $entry) {
+            if (($entry['type'] ?? '') === 'item'
+                && ($entry['playerId'] ?? null) === $playerId
+                && (int) ($entry['turn'] ?? 0) === (int) $round['turnCount']) {
+                $used[] = (string) ($entry['value'] ?? '');
+            }
+        }
+
+        return array_values(array_unique($used));
     }
 
     // Pemain ini sudah memakai item urutan giliran (Reverse / Block / Shuffle) di giliran yang sedang berjalan
     private function turnItemUsedThisTurn(array $room, string $playerId): bool
     {
-        $round = empty($room['roundsData']) ? false : end($room['roundsData']);
-        if (!$round) {
-            return false;
+        return !empty(array_intersect($this->itemsUsedThisTurn($room, $playerId), ShopItems::TURN_ITEMS));
+    }
+
+    /**
+     * Reveal: buka beberapa posisi huruf acak di kalimat ronde ini, tanpa poin; giliran tetap jalan.
+     * Jumlahnya ShopItems::revealAmount() dari jumlah huruf/angka. Ditolak kalau huruf yang masih tersembunyi tidak
+     * lebih banyak dari itu (supaya ronde tidak selesai karena item), dan maksimal 1 Reveal per giliran.
+     * Huruf yang semua posisinya sudah terbuka dianggap sudah ditebak (guessedLetters, tombolnya jadi abu-abu) dan
+     * dicatat di revealedLetters. $revealed diisi jumlah huruf yang dibuka.
+     */
+    private function applyReveal(array &$room, string $playerId, ?int &$revealed): ?string
+    {
+        if (in_array('reveal', $this->itemsUsedThisTurn($room, $playerId), true)) {
+            return 'Reveal sudah dipakai di giliran ini.';
         }
 
-        foreach ($round['turnLog'] ?? [] as $entry) {
-            if (($entry['type'] ?? '') === 'item'
-                && ($entry['playerId'] ?? null) === $playerId
-                && (int) ($entry['turn'] ?? 0) === (int) $round['turnCount']
-                && in_array($entry['value'] ?? null, ShopItems::TURN_ITEMS, true)) {
-                return true;
+        $round = end($room['roundsData']);
+        $roundNumber = (int) $round['roundNumber'];
+        $word = (string) $round['currentWord'];
+        $amount = ShopItems::revealAmount(strlen(str_replace(' ', '', $word)));
+        $hidden = $this->hiddenPositions($round);
+        if (count($hidden) <= $amount) {
+            return 'Sisa huruf terlalu sedikit untuk Reveal (sisa ' . count($hidden) . ", Reveal membuka {$amount}).";
+        }
+
+        shuffle($hidden);
+        $positions = array_merge(array_map('intval', (array) ($round['revealedPositions'] ?? [])), array_slice($hidden, 0, $amount));
+        sort($positions);
+        $room['roundsData'][$roundNumber]['revealedPositions'] = $positions;
+
+        // Huruf yang semua posisinya sekarang terbuka: sama seperti sudah ditebak
+        $round = $room['roundsData'][$roundNumber];
+        $stillHidden = array_map(fn ($position) => $word[$position], $this->hiddenPositions($round));
+        $guessed = $round['guessedLetters'] ?? [];
+        $available = $round['availableLetters'] ?? [];
+        $revealedLetters = $round['revealedLetters'] ?? [];
+        foreach (array_unique(str_split(str_replace(' ', '', $word))) as $char) {
+            if (!in_array($char, $guessed, true) && !in_array($char, $stillHidden, true)) {
+                $guessed[] = $char;
+                $revealedLetters[] = $char;
+                $key = array_search($char, $available, true);
+                if ($key !== false) {
+                    unset($available[$key]);
+                }
             }
         }
+        $room['roundsData'][$roundNumber]['guessedLetters'] = $guessed;
+        $room['roundsData'][$roundNumber]['availableLetters'] = $available;
+        $room['roundsData'][$roundNumber]['revealedLetters'] = $revealedLetters;
 
-        return false;
+        $revealed = $amount;
+
+        return null;
+    }
+
+    /**
+     * Steal: putar roda (di server), curi poin hasil roda dari target (tidak lebih dari skornya), lalu giliran selesai.
+     * Efek item yang menunggu giliran pencuri ikut hangus (seperti waktu habis). Semua layar melihat roda berputar
+     * lewat jeda 'steal'; jam giliran berikutnya baru mulai setelah jeda itu. Item hanya berkurang kalau berhasil.
+     */
+    private function useSteal(array &$room, string $playerId, ?string $targetId)
+    {
+        $target = $targetId !== null ? ($room['playersList'][$targetId] ?? null) : null;
+        if ($target === null || !empty($target['leftAt'])) {
+            return response()->json(['error' => 'Pilih pemain yang masih ada di game.'], 422);
+        }
+        if ($targetId === $playerId) {
+            return response()->json(['error' => 'Tidak bisa mencuri dari diri sendiri.'], 422);
+        }
+        $targetScore = (int) $target['score'];
+        if ($targetScore <= 0) {
+            return response()->json(['error' => "{$target['name']} tidak punya poin untuk dicuri."], 422);
+        }
+
+        $this->takeItem($room, $playerId, 'steal');
+
+        $spin = ShopItems::spinStealWheel($targetScore);
+        $stolen = min($spin['amount'], $targetScore);
+        $this->addScore($room, $playerId, $stolen);
+        $this->addScore($room, $targetId, -$stolen);
+
+        $round = end($room['roundsData']);
+        $thief = $room['playersList'][$playerId];
+        // Steal menyelesaikan giliran: efek yang menunggu pencuri hangus tanpa pengaruh
+        $consumed = ItemEffects::consumeTurnEffects($room, $playerId);
+        $this->appendTurnLog($room, (int) $round['roundNumber'], 'steal', $playerId, (int) $round['turnCount'], $spin['label'], null, $stolen,
+            array_filter(['targetId' => $targetId, 'wheelAmount' => $spin['amount'], 'slice' => $spin['slice'], 'consumed' => $consumed ?: null], fn ($value) => $value !== null));
+        $this->passTurn($room);
+
+        $next = $this->currentTurnPlayer($room);
+        $this->startBreak($room, 'steal', self::STEAL_BREAK_MS, [
+            'playerId' => $playerId,
+            'playerName' => $thief['name'],
+            'targetId' => $targetId,
+            'targetName' => $target['name'],
+            'slice' => $spin['slice'],
+            'sliceLabel' => $spin['label'],
+            'wheelAmount' => $spin['amount'],
+            'amount' => $stolen,
+            'nextPlayerId' => $next['id'] ?? null,
+            'nextPlayerName' => $next['name'] ?? null,
+        ]);
+
+        return response()->json(['success' => true, 'state' => 'steal', 'item' => 'steal', 'itemName' => ShopItems::name('steal'), 'targetName' => $target['name'], 'amount' => $stolen], 200);
     }
 
     // Jumlah pemain yang masih ada di game (belum keluar / dikeluarkan)
@@ -1677,11 +1822,8 @@ class GameController extends Controller
             $turnCount = (int) $currentRound['turnCount'];
             $currentWord = trim(strtoupper(str_replace(' ','',$currentRound['currentWord'])));
 
-            $remainingLetters = $currentWord;
-            foreach ($currentRound['guessedLetters'] as $letter) {
-                $remainingLetters = str_replace($letter, '', $remainingLetters);
-            }
-            $remainingLettersCount = strlen($remainingLetters);
+            // Huruf yang masih tersembunyi (belum ditebak dan belum dibuka Reveal)
+            $remainingLettersCount = count($this->hiddenPositions($currentRound));
 
             $correct = $sentence === $currentWord;
             $baseScore = (int) ($correct ? 100 + ($remainingLettersCount * 20) : $remainingLettersCount * -20);
@@ -1746,8 +1888,13 @@ class GameController extends Controller
                 if (!in_array($char, $uniqueLetters, true)) { $uniqueLetters[] = $char; }
                 if ($char === $letter) { $occurrences++; }
             }
+            // Skor dihitung dari huruf itu yang masih tersembunyi (yang sudah dibuka Reveal tidak dihitung)
+            $hiddenOccurrences = 0;
+            foreach ($this->hiddenPositions($currentRound) as $position) {
+                if ($currentRound['currentWord'][$position] === $letter) { $hiddenOccurrences++; }
+            }
 
-            $baseScore = (int) ($occurrences > 0 ? 25 + (round(100 / $occurrences)) : -25);
+            $baseScore = (int) ($occurrences > 0 ? 25 + (round(100 / max(1, $hiddenOccurrences))) : -25);
 
             $guessedLetters[] = $letter;
             unset($availableLetters[$key]);
@@ -1905,6 +2052,8 @@ class GameController extends Controller
                 'itemName' => ($event['type'] ?? '') === 'item' ? ShopItems::name((string) ($event['value'] ?? '')) : null,
                 'target' => isset($event['targetId']) ? $playerName($event['targetId']) : null,
                 'by' => isset($event['byPlayerId']) ? $playerName($event['byPlayerId']) : null, // baris 'blocked': yang memblok
+                'revealed' => isset($event['revealed']) ? (int) $event['revealed'] : null, // Reveal: jumlah huruf yang dibuka
+                'wheelAmount' => isset($event['wheelAmount']) ? (int) $event['wheelAmount'] : null, // Steal: poin menurut roda
                 'basePoints' => isset($event['basePoints']) ? (int) $event['basePoints'] : null,
                 'modifiers' => array_map(fn ($modifier) => [
                     'item' => (string) ($modifier['item'] ?? ''),
@@ -1920,7 +2069,9 @@ class GameController extends Controller
                 'winner' => !empty($round['roundWinner']) ? $playerName($round['roundWinner']) : null,
                 'hasTurnLog' => array_key_exists('turnLog', $round),
                 'events' => $events,
-                'guessedLetters' => $round['guessedLetters'] ?? [],
+                // Huruf yang dibuka Reveal (semua posisinya) tidak dihitung sebagai ditebak
+                'guessedLetters' => array_values(array_diff($round['guessedLetters'] ?? [], $round['revealedLetters'] ?? [])),
+                'revealedLetters' => array_values($round['revealedLetters'] ?? []),
                 'descHtml' => $info['descHtml'],
                 'imageUrl' => $info['imageUrl'],
             ];

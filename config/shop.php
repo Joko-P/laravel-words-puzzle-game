@@ -119,6 +119,53 @@ return [
             'description' => 'Pilih pemain lain: poin tebakan benarnya di giliran berikutnya jadi setengah. Pengurangan kalau salah tetap normal.',
         ],
 
+        'steal' => [
+            'name' => 'Steal',
+            'group' => 'attack',
+            'icon' => 'images/item-icons/steal.svg',
+            'price' => ['percent' => 20, 'min' => 50],
+            'use' => 'own_turn',
+            'target' => 'other',
+            'description' => 'Pilih pemain lain dan putar roda keberuntungan: poin yang didapat dicuri darinya. Ada 3 bagian 0 poin! Giliranmu langsung selesai. Harga 20% dari poinmu (minimal 50).',
+        ],
+
+        'reveal' => [
+            'name' => 'Reveal',
+            'group' => 'help',
+            'icon' => 'images/item-icons/reveal.svg',
+            'price' => 50,
+            'use' => 'own_turn',
+            'target' => 'self',
+            'description' => 'Buka beberapa huruf acak di kalimat (20% dari jumlah hurufnya, maksimal 4), tanpa poin. Giliranmu tetap jalan. Maksimal 1 per giliran.',
+        ],
+
+    ],
+
+    // Reveal: jumlah huruf yang dibuka = percent% dari jumlah huruf/angka di kalimat (dibulatkan ke atas), maksimal max.
+    // Tidak bisa dipakai kalau huruf yang masih tersembunyi tidak lebih banyak dari jumlah itu.
+    'reveal_settings' => [
+        'percent' => 20,
+        'max' => 4,
+    ],
+
+    /*
+     * Roda Steal, urut searah jarum jam mulai dari atas. Tiap bagian:
+     * - label: teks di roda;
+     * - points (poin tetap) atau percent (persen dari skor target, dibulatkan ke atas);
+     * - weight: peluang terpilih, sekaligus besar bagiannya di roda (weight 2 = dua kali lebih mungkin dari weight 1).
+     * Poin yang dicuri tidak lebih dari skor target (skor target tidak bisa minus).
+     */
+    'steal_wheel' => [
+        ['label' => '0', 'points' => 0, 'weight' => 1],
+        ['label' => '50', 'points' => 50, 'weight' => 3],
+        ['label' => '10%', 'percent' => 10, 'weight' => 2],
+        ['label' => '75', 'points' => 75, 'weight' => 3],
+        ['label' => '0', 'points' => 0, 'weight' => 1],
+        ['label' => '100', 'points' => 100, 'weight' => 2],
+        ['label' => '25%', 'percent' => 25, 'weight' => 2],
+        ['label' => '0', 'points' => 0, 'weight' => 1],
+        ['label' => '200', 'points' => 200, 'weight' => 1],
+        ['label' => '50%', 'percent' => 50, 'weight' => 1],
     ],
 
 ];

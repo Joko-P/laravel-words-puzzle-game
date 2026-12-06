@@ -21,7 +21,7 @@ namespace App\Services;
 class ItemEffects
 {
     // Item yang efeknya sudah ada di kode. Item lain di config/shop.php diabaikan.
-    public const SUPPORTED = ['reverse', 'block', 'shuffle', 'targeted_block', 'safety_net', 'double_point', 'double_point_kw', 'half_point'];
+    public const SUPPORTED = ['reverse', 'block', 'shuffle', 'targeted_block', 'safety_net', 'double_point', 'double_point_kw', 'half_point', 'steal', 'reveal'];
 
     // Hasil efek pada satu tebakan (untuk notifikasi dan ringkasan game over)
     public const RESULT_DOUBLE = 'double';                 // poin x2

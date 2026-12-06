@@ -120,6 +120,73 @@ class ShopItems
         return ($room['shopEnabled'] ?? false) === true;
     }
 
+    // Pengaturan Reveal: ['percent' => persen huruf yang dibuka, 'max' => maksimal huruf]
+    public static function revealSettings(): array
+    {
+        $settings = (array) config('shop.reveal_settings', []);
+
+        return [
+            'percent' => max(1, (int) ($settings['percent'] ?? 20)),
+            'max' => max(1, (int) ($settings['max'] ?? 4)),
+        ];
+    }
+
+    // Jumlah huruf yang dibuka Reveal untuk kalimat dengan $letterCount huruf/angka
+    public static function revealAmount(int $letterCount): int
+    {
+        $settings = self::revealSettings();
+
+        return min($settings['max'], max(1, (int) ceil($letterCount * $settings['percent'] / 100)));
+    }
+
+    /**
+     * Bagian-bagian roda Steal yang valid, urut seperti di config:
+     * [['label', 'points' => int|null, 'percent' => float|null, 'weight' => int], ...]
+     */
+    public static function stealWheel(): array
+    {
+        $slices = [];
+        foreach ((array) config('shop.steal_wheel', []) as $slice) {
+            if (!is_array($slice) || (int) ($slice['weight'] ?? 0) <= 0) {
+                continue;
+            }
+            $percent = isset($slice['percent']) ? max(0, (float) $slice['percent']) : null;
+            $slices[] = [
+                'label' => (string) ($slice['label'] ?? ''),
+                'points' => $percent === null ? max(0, (int) ($slice['points'] ?? 0)) : null,
+                'percent' => $percent,
+                'weight' => (int) $slice['weight'],
+            ];
+        }
+
+        return $slices ?: [['label' => '0', 'points' => 0, 'percent' => null, 'weight' => 1]];
+    }
+
+    /**
+     * Putar roda Steal (di server). Mengembalikan ['slice' => index, 'label' => ..., 'amount' => poin menurut roda]
+     * untuk target dengan skor $targetScore. Belum dibatasi skor target (itu urusan pemanggil).
+     */
+    public static function spinStealWheel(int $targetScore): array
+    {
+        $slices = self::stealWheel();
+        $roll = random_int(1, array_sum(array_column($slices, 'weight')));
+        $index = 0;
+        foreach ($slices as $i => $slice) {
+            $roll -= $slice['weight'];
+            if ($roll <= 0) {
+                $index = $i;
+                break;
+            }
+        }
+
+        $slice = $slices[$index];
+        $amount = $slice['percent'] !== null
+            ? (int) ceil(max(0, $targetScore) * $slice['percent'] / 100)
+            : (int) $slice['points'];
+
+        return ['slice' => $index, 'label' => $slice['label'], 'amount' => $amount];
+    }
+
     /**
      * Katalog untuk browser (tanpa apa pun yang rahasia). price: angka tetap, atau {percent, min} supaya browser bisa
      * menghitung perkiraannya sendiri dari skor terbaru.
@@ -147,6 +214,9 @@ class ShopItems
         return [
             'groups' => array_map(fn ($key, $label) => ['key' => $key, 'label' => $label], array_keys($groups), $groups),
             'items' => $items,
+            'reveal' => self::revealSettings(),
+            // Hanya untuk menggambar roda; hasil putaran selalu dari server
+            'stealWheel' => array_map(fn ($slice) => ['label' => $slice['label'], 'weight' => $slice['weight']], self::stealWheel()),
         ];
     }
 }

@@ -181,7 +181,11 @@
                                                 <i class="bi bi-slash-circle text-danger"></i> Diblok{{ $event['by'] ? ' oleh ' . $event['by'] : '' }}, giliran dilewati
                                                 @break
                                             @case('item')
-                                                <i class="bi bi-backpack2-fill text-primary"></i> Pakai <b>{{ $event['itemName'] }}</b>{{ $event['target'] ? ' ke ' . $event['target'] : '' }}
+                                                <i class="bi bi-backpack2-fill text-primary"></i> Pakai <b>{{ $event['itemName'] }}</b>{{ $event['target'] ? ' ke ' . $event['target'] : '' }}{{ $event['revealed'] ? ' (' . $event['revealed'] . ' huruf terbuka)' : '' }}
+                                                @break
+                                            @case('steal')
+                                                <i class="bi bi-incognito text-danger"></i> Steal: mencuri <b>{{ $event['points'] }} poin</b>{{ $event['target'] ? ' dari ' . $event['target'] : '' }}
+                                                <span class="text-body-secondary">(roda: {{ $event['value'] }}{{ $event['wheelAmount'] !== null && $event['wheelAmount'] !== $event['points'] ? ', poin target tidak cukup' : '' }})</span>
                                                 @break
                                             @default
                                                 {{ $event['type'] }}
