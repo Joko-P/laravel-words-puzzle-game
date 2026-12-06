@@ -89,15 +89,16 @@ Room keys (the same as the old session game, so the game logic didn't change):
 - Room:
   - `schema` (2), `code`, `roomName` (display only, any characters, max 40, always escaped), `maxPlayers`, `version`, `updatedAt`, `hostPlayerId`
   - `sessionCreatedAt`, `startTime`, `endTime`
-  - `playersList`: `[id => {id, name, profilePicID, score, order, tokenHash, joinedAt, leftAt?, kicked?}]`, in join order (`RoomPlayers` builds entries). `order` is `null` until Start.
+  - `playersList`: `[id => {id, name, profilePicID, score, order, tokenHash, joinedAt, leftAt?, kicked?, items, spent, effects}]`, in join order (`RoomPlayers` builds entries). `order` is `null` until Start. `items` / `spent` / `effects` are added at Start (Toko Item, see below).
   - `kickedTokenHashes`: token hashes of kicked players, only for `RoomAccess`'s message. Never sent to a browser (`screenState()` strips it).
   - `loadedWordsList`: shuffled word entries for the game, `{id, packId, word, hints, hintPenalties}`. `desc` and `image` are deliberately left out to keep the room file small; the game over summary looks them up in the pack files.
   - `roundsAmount`, `currentRound`
   - `turnTimeLimit`: seconds per turn set in the lobby (0 = no limit)
   - `shuffleEachRound`: the lobby's "Acak Urutan Tiap Ronde" checkbox (missing in older games = off)
-  - `lobbySettings`: `{packs, rounds, turnTimeLimit, shuffleEachRound}`, what the host picked in the lobby (see the lobby in the code map). Only for display and for a new host to continue from; Start uses its own form values and overwrites this with them.
+  - `shopEnabled`, `maxItems`: Toko Item settings from Start (missing = shop off, so older games are unchanged)
+  - `lobbySettings`: `{packs, rounds, turnTimeLimit, shuffleEachRound, shopEnabled, maxItems}` (missing `shopEnabled` = on, the lobby default), what the host picked in the lobby (see the lobby in the code map). Only for display and for a new host to continue from; Start uses its own form values and overwrites this with them.
   - `roundsData`: `[roundNumber => round]`
-  - `eventSeq`, `events`: the last 30 events (`addEvent()`), `{id, type, at, …}`, where `type` is `letter|sentence|hint|left|kicked|skipped|host_changed|game_start|round_end|timeout|game_ended`. A screen sends `?event=<last id>` and gets only the newer ones, so each notice shows once per screen.
+  - `eventSeq`, `events`: the last 30 events (`addEvent()`), `{id, type, at, …}`, where `type` is `letter|sentence|hint|left|kicked|skipped|host_changed|item_used|game_start|round_end|timeout|game_ended`. `letter` / `sentence` / `round_end` carry `modifiers` (item effects on that guess). A screen sends `?event=<last id>` and gets only the newer ones, so each notice shows once per screen.
   - `break`: the latest server-timed break, `{eventId, type, until, durationMs, …}` (see the code map)
 - Each round:
   - `roundNumber`, `packId`, `wordId`, `currentWord` (a plain string). Word ids are only unique *within* a pack, so `packId` is needed to find the entry again.
@@ -199,6 +200,7 @@ storage/app/private/users/usernames/<key>    ← contains the account id; key = 
     - `passTurn()` is the single place the turn passes. It sets the next player, bumps `turnCount` and resets `turnStartedAt`.
 
     **Any new code that passes the turn must use `passTurn()`**, or the next player inherits the old clock. **Any new action must also call `appendTurnLog()`** (or it won't show in the summary) **and `addEvent()`** (or the other screens won't show a notice).
+  - **Scores change only through `addScore()`.** Points from a guess go through `ItemEffects::applyGuessPoints()` first (item effects), and **every new way a turn ends** (like the timeout) must call `ItemEffects::consumeTurnEffects()`, or a waiting effect carries over to the wrong turn. See Toko Item below.
   - **Server-timed breaks:**
     - `startBreak()` adds an event, stores `break` with `until`, and sets the current round's `turnStartedAt = until`. So the next clock starts when the break ends, no matter when each screen closes its popup. `activeBreak()` returns the break with `remainingMs` while it runs.
     - Every screen shows the same popup for the remaining time, once per `eventId`, then refreshes. The popup has no button, no outside click or Esc, and no hide animation: SweetAlert's hide animation kept it on screen for seconds after the break ended.
@@ -238,10 +240,11 @@ storage/app/private/users/usernames/<key>    ← contains the account id; key = 
   - when it runs out, the current player loses `turn_timeout_penalty` points and the turn passes, which counts as a turn for the hint lock. Every screen closes any open popup or modal and shows the 2.5 s timeout break ("Waktumu habis! -N poin!" for that player); the next player's clock starts when it ends;
   - a guess or hint that arrives after the time is up is refused;
   - the bar in JS counts down from the server's `remaining_ms` (so the PC's clock doesn't matter), but the server decides when time is up.
-- **Turn order:** shuffled once at Start. Without "Acak Urutan Tiap Ronde", it stays fixed and each new round starts with the player after whoever ended the last round. With it, the order is reshuffled every new round, and the previous round's first player never goes first again. The 4 s round-end break then also says "Urutan pemain diacak!" (never after the last round). Players who left mid-game are skipped.
+- **Turn order:** shuffled once at Start. Without "Acak Urutan Tiap Ronde", it stays fixed and each new round starts with the player after whoever ended the last round. With it, the order is reshuffled every new round (`shuffle_player_order($players, [$winner, $previousFirst])`): the round's winner never goes first (same as without shuffle), and the previous round's first player doesn't either when another player can (with 2 players the winner rule wins). The first seat is always a player who hasn't left. The 4 s round-end break then also says "Urutan pemain diacak!" (never after the last round). Players who left mid-game are skipped.
 - **Leaving, kicked and offline players:** players who left or were kicked never get a turn again. Offline players (no poll for `offlineAfterSeconds()`) are skipped with no penalty until they're back. With a turn time limit shorter than that, a player who goes offline mid-turn gets the timeout penalty first.
 - **Host:** if the host goes offline, another online player becomes host. The host can kick players and end the game early from "Detail Room"; ending early goes to the game over screen with the current scores, and the unfinished round shows as "Tidak terjawab".
 - **Turn glow:** the white area glows green on your turn and yellow when you're next.
+- **Toko Item:** see the Toko Item section; the rules modal has a short version (without the KW coin flip).
 - **Leaderboard ties** are sorted by name (A–Z, case-insensitive), not by `order`, since `order` can change every round.
 - **Rounds:** at least 2 players, 1–16 rounds, capped at the number of words available.
 
@@ -277,6 +280,22 @@ Only for `"role": "admin"` accounts (`EnsureAdmin` sends others to the main menu
   - "Sudah diubah pembuat" shows when a hidden pack's `updatedAt` is after `hiddenAt`.
 - **Users** (`AdminUserController`): every account (`UserStore::all()`), with created / last login dates and pack count (links to the pack list filtered by `@username`). "Ganti Password" sets a new password for a non-admin account through `UserStore::setPassword()`, which logs out all its devices. Admins can't reset other admins; their own password is changed in Pengaturan.
 
+## Toko Item (shop during games)
+
+Phase 1 of 3 is built: the shop foundation plus four point items. Phases 2 (turn-order items: Reverse, Block, Targeted Block, Shuffle) and 3 (Reveal, Steal) are planned; the decisions are in Claude's memory (`deferred-features` → Shop).
+
+- **Settings:** the host's "Pengaturan Lainnya" in the lobby has "Toko Item" (default on) and "Maks Item" (`config/shop.php` `max_items_options`, default 3). Start stores them as `shopEnabled` / `maxItems` and calls `ItemEffects::initPlayers()` (`items: {}`, `spent: 0`, `effects: {buff: null, half: null}` on every player). The checkbox has a hidden `0` input before it, because an unchecked box sends nothing.
+- **Catalog:** `config/shop.php` holds every item's name, group, icon, price, `use` (`any` / `own_turn`) and `target` (`self` / `other`), plus the group order. `ShopItems` reads it; only keys in `ItemEffects::SUPPORTED` are used, because the effects are code. Prices: a number, or `['percent' => n, 'min' => m]` of the buyer's score (`ShopItems::price()`, rounded up), for phases 2–3. Icons live in `public/images/item-icons/` (for now copies of OpenMoji avatars; the user will replace them).
+- **Currency is score.** `shop_buy()` (`POST shop/buy`): only when it's **not your own turn** (allowed during a break), with room in your bag (`maxItems`), and with enough score. The browser sends `expectedPrice`; if the server price is higher, it's refused with the new price (409), otherwise the server price is charged. Buying is silent (no event); `spent` adds up for the "Total Belanja Toko" on the game over screen.
+- **`shop_use()`** (`POST shop/use`): any time for `use: any` items, including your own turn. `ItemEffects::apply()` sets the effect or returns an error; on an error the item is **not** used up. Every use is logged (`turnLog` type `item`, with `targetId`) and announced (`item_used` event, a toast on every other screen).
+- **Effects** (`effects` on the player they affect), used up when that player's turn **resolves**: a letter or sentence guess (`applyGuessPoints()`) or a timeout (`consumeTurnEffects()`). A skipped turn (offline) doesn't resolve, so the effect waits. Used on your own turn, an effect applies to that turn.
+  - `buff` slot, one at a time: `safety_net` (a wrong guess costs 0), `double_point` (correct ×2, wrong unchanged), `double_point_kw` (correct: hidden 50/50 between ×2 and ×1 via `random_int`; wrong: always ×2 penalty; the card description stays deliberately vague, the result shows in toasts and the summary).
+  - `half` (`half_point`, target another player who hasn't left): their next correct guess ×0.5; penalties unchanged. One at a time per target.
+  - Factors multiply (Double + Half = ×1), `(int) round()`. Hint costs and the timeout penalty are never modified.
+  - `turnLog` letter/sentence entries with effects get `basePoints` and `modifiers` (`[{item, result: double|halved|saved|failed|double_penalty|none}]`); timeout entries get `consumed`.
+- **Privacy:** `RoomPlayers::forBrowser()` drops `items` and `spent` and adds `itemCount` (the red badge at 1 o'clock on each avatar in the turn indicator). The browser's own bag comes only in `screenState()`'s `shop` (`my_items`, `my_effects`, `my_score`, `can_buy`, `max_items`, `enabled`).
+- **Leaving / kicked:** `removeFromGame()` calls `ItemEffects::clearPlayer()` (bag and effects on them are dropped; effects they put on others stay).
+- **UI:** `game-views/partials/shop-drawer.blade.php`, pushed into the layout's `content-overlay` stack (inside `.main-content-wrapper`, so it sits between header and footer). A right-side drawer, max 32rem wide, on phones up to 2.5rem from the left edge, with bookmark tabs "Toko" and "Item" (count badge) on its left edge. It closes by itself when your turn starts; Esc closes it. The game screen JS (section "Toko Item") builds the cards with `.text()`; Half Point shows a target list inside the card. Below `md`, `.main-content-area.has-shop-drawer` gets right padding so the tabs don't cover the keyboard.
 ## Word packs: `storage/app/words-list/*.json`
 
 The file name is the pack id.
@@ -327,6 +346,7 @@ The file name is the pack id.
 - `Collection::firstWhere('order', $x)` compares loosely, so `null == 0` is true. Use strict comparisons for `order`.
 - **`"0"` is falsy in PHP.** Since digits are guessable, never check guess input with `if ($letter)` / `if ($sentence)`; use `!== ''`. Use strict `in_array(..., true)`, `array_search(..., true)` and `===` for letters. (In JS, `"0"` is truthy, so `if (letter)` there is fine.)
 - **Layout:** the original desktop layout (1920×1080 at 100% zoom) must stay as it is.
+  - `.main-content-wrapper` (`position: relative; overflow: hidden`) wraps the content area of every page; panels pushed to the `content-overlay` stack (the shop drawer) are positioned inside it, between header and footer.
   - `.app-shell` is exactly one screen tall (`100vh` / `100dvh`), so the page itself never scrolls. The header and footer never shrink and are always visible. Only `.main-content-area` scrolls (`min-height: 0; overflow-y: auto`) when content doesn't fit. Inside it, `.main-content-inner` is centred with auto margins, so tall content scrolls instead of being clipped at the top. To scroll in JS, use `.main-content-area`, not `window`.
   - The page title is `#header-screen-title` (currently an `<h4>`). Select it by id only; the game screen JS rewrites it with "Round X, Turn Y".
   - The game screen's letter boxes and keys shrink to fit.

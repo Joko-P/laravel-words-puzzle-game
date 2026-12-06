@@ -3,14 +3,17 @@
 namespace App\Http\Controllers;
 
 use App\Exceptions\RoomNotFoundException;
+use App\Services\ItemEffects;
 use App\Services\MainService;
 use App\Services\RoomCookie;
 use App\Services\RoomPlayers;
 use App\Services\RoomStore;
+use App\Services\ShopItems;
 use App\Services\WordsList;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Validator;
+use Illuminate\Validation\Rule;
 
 /**
  * Semua data game ada di file room (RoomStore), bukan di session.
@@ -106,6 +109,7 @@ class GameController extends Controller
             'inviteUrl' => route('main-menu', ['join' => $room['code']]),
             'pollIntervalMs' => max(250, (int) config('game.poll_interval_ms')),
             'maxPlayers' => RoomPlayers::maxPlayers($room),
+            'maxItemsOptions' => ShopItems::maxItemsOptions(),
         ]);
     }
 
@@ -122,6 +126,9 @@ class GameController extends Controller
             'rounds' => isset($saved['rounds']) ? (int) $saved['rounds'] : null,
             'turnTimeLimit' => (int) ($saved['turnTimeLimit'] ?? 0),
             'shuffleEachRound' => (bool) ($saved['shuffleEachRound'] ?? false),
+            // Toko Item: di lobby bawaannya aktif (beda dengan game yang sudah berjalan tanpa shopEnabled, lihat ShopItems::enabledIn)
+            'shopEnabled' => (bool) ($saved['shopEnabled'] ?? true),
+            'maxItems' => in_array((int) ($saved['maxItems'] ?? 0), ShopItems::maxItemsOptions(), true) ? (int) $saved['maxItems'] : ShopItems::defaultMaxItems(),
         ];
     }
 
@@ -153,6 +160,8 @@ class GameController extends Controller
             'rounds' => ['nullable', 'integer', 'min:1', 'max:16'],
             'turnTimeLimit' => ['nullable', 'integer', 'min:0', 'max:600'],
             'shuffleEachRound' => ['nullable', 'boolean'],
+            'shopEnabled' => ['nullable', 'boolean'],
+            'maxItems' => ['nullable', 'integer', Rule::in(ShopItems::maxItemsOptions())],
         ]);
         if ($validator->fails()) {
             return response()->json(['error' => $validator->errors()->first()], 422);
@@ -178,6 +187,8 @@ class GameController extends Controller
                 'rounds' => isset($validated['rounds']) ? (int) $validated['rounds'] : null,
                 'turnTimeLimit' => (int) ($validated['turnTimeLimit'] ?? 0),
                 'shuffleEachRound' => (bool) ($validated['shuffleEachRound'] ?? false),
+                'shopEnabled' => (bool) ($validated['shopEnabled'] ?? true),
+                'maxItems' => isset($validated['maxItems']) ? (int) $validated['maxItems'] : ShopItems::defaultMaxItems(),
             ];
 
             return response()->json(['success' => true, 'settings' => $this->lobbySettingsForBrowser($room)], 200);
@@ -339,7 +350,18 @@ class GameController extends Controller
                 'nullable',
                 'boolean',
             ],
+            // Toko Item: form mengirim hidden input "0" sebelum checkbox-nya, jadi tidak dicentang = "0"
+            'tokoItem' => [
+                'nullable',
+                'boolean',
+            ],
+            'maksItem' => [
+                'nullable',
+                'integer',
+                Rule::in(ShopItems::maxItemsOptions()),
+            ],
         ], [
+            'maksItem.in' => 'Pilih jumlah maksimal item dari pilihan yang ada.',
             'batasWaktu.integer' => 'Batas waktu harus berupa angka bulat (detik).',
             'batasWaktu.min' => 'Batas waktu minimal 0 detik (0 = tanpa batas waktu).',
             'batasWaktu.max' => 'Batas waktu maksimal 600 detik.',
@@ -367,11 +389,16 @@ class GameController extends Controller
             $room['playersList'] = $this->shuffle_player_order($room['playersList']); // Shuffle players order
             $room['turnTimeLimit'] = (int) ($validated['batasWaktu'] ?? 0);
             $room['shuffleEachRound'] = (bool) ($validated['acakUrutan'] ?? false);
+            $room['shopEnabled'] = (bool) ($validated['tokoItem'] ?? true);
+            $room['maxItems'] = isset($validated['maksItem']) ? (int) $validated['maksItem'] : ShopItems::defaultMaxItems();
+            ItemEffects::initPlayers($room);
             $room['lobbySettings'] = [
                 'packs' => array_values($validated['wordsList']),
                 'rounds' => $roundsAmount,
                 'turnTimeLimit' => $room['turnTimeLimit'],
                 'shuffleEachRound' => $room['shuffleEachRound'],
+                'shopEnabled' => $room['shopEnabled'],
+                'maxItems' => $room['maxItems'],
             ];
             $room['startTime'] = now('Asia/Jakarta')->toDateTimeString();
 
@@ -449,9 +476,11 @@ class GameController extends Controller
 
     /**
      * Catat 1 aksi di turnLog ronde, untuk ringkasan di game over screen.
-     * $type: 'letter' | 'sentence' | 'hint' | 'timeout'. $correct null kalau tidak relevan (hint / timeout).
+     * $type: 'letter' | 'sentence' | 'hint' | 'timeout' | 'left' | 'kicked' | 'skipped' | 'item'.
+     * $correct null kalau tidak relevan (hint / timeout). $extra: data tambahan, misal efek item
+     * (basePoints, modifiers, consumed) atau targetId untuk item.
      */
-    private function appendTurnLog(array &$room, int $roundNumber, string $type, string $playerId, int $turn, ?string $value, ?bool $correct, int $points): void
+    private function appendTurnLog(array &$room, int $roundNumber, string $type, string $playerId, int $turn, ?string $value, ?bool $correct, int $points, array $extra = []): void
     {
         $room['roundsData'][$roundNumber]['turnLog'][] = [
             'turn' => $turn,
@@ -460,23 +489,51 @@ class GameController extends Controller
             'value' => $value,
             'correct' => $correct,
             'points' => $points,
-        ];
+        ] + $extra;
     }
 
     /**
-     * Acak urutan pemain (order 0, 1, 2, ...). Kalau $avoidFirstId diisi, pemain itu tidak boleh dapat
-     * urutan pertama lagi (dipakai saat urutan diacak tiap ronde, supaya tidak ada yang jalan duluan terus).
+     * Satu-satunya tempat skor pemain berubah. Kode baru yang menambah / mengurangi poin harus lewat sini
+     * (dan poin tebakan lewat ItemEffects::applyGuessPoints dulu), supaya efek item tidak terlewat.
      */
-    private function shuffle_player_order(array $playersList, ?string $avoidFirstId = null): array
+    private function addScore(array &$room, string $playerId, int $delta): void
+    {
+        if (isset($room['playersList'][$playerId])) {
+            $room['playersList'][$playerId]['score'] = (int) $room['playersList'][$playerId]['score'] + $delta;
+        }
+    }
+
+    // Data efek item untuk turnLog (hanya kalau ada efek, supaya log tebakan biasa tetap ringkas)
+    private function modifierLogData(array $result): array
+    {
+        return empty($result['modifiers']) ? [] : ['basePoints' => $result['base'], 'modifiers' => $result['modifiers']];
+    }
+
+    /**
+     * Acak urutan pemain (order 0, 1, 2, ...). Urutan pertama selalu pemain yang belum keluar (leftAt), karena
+     * ronde baru mulai dari order 0. $avoidFirstIds: pemain yang sebaiknya tidak dapat urutan pertama, dari yang
+     * paling penting (dipakai saat urutan diacak tiap ronde: pemenang ronde sebelumnya, lalu pemain pertama ronde
+     * sebelumnya). Kalau tidak ada pilihan lain, aturan yang paling belakang dilepas dulu.
+     */
+    private function shuffle_player_order(array $playersList, array $avoidFirstIds = []): array
     {
         $playersIds = array_keys($playersList);
         shuffle($playersIds);
 
-        $lastIndex = count($playersIds) - 1;
-        if ($avoidFirstId !== null && $lastIndex > 0 && $playersIds[0] === $avoidFirstId) {
-            // Tukar dengan posisi acak lain, jadi pemain lainnya tetap punya peluang yang sama untuk jalan duluan
-            $swapIndex = random_int(1, $lastIndex);
-            [$playersIds[0], $playersIds[$swapIndex]] = [$playersIds[$swapIndex], $playersIds[0]];
+        $active = array_values(array_filter($playersIds, fn ($id) => empty($playersList[$id]['leftAt'])));
+        $avoid = array_values(array_filter($avoidFirstIds, 'is_string'));
+        $candidates = [];
+        // Coba hindari semua dulu; kalau tidak ada calon, lepas aturan yang paling belakang, dan seterusnya
+        for ($keep = count($avoid); $keep >= 0 && empty($candidates); $keep--) {
+            $avoidNow = array_slice($avoid, 0, $keep);
+            $candidates = array_values(array_filter($active, fn ($id) => !in_array($id, $avoidNow, true)));
+        }
+
+        if (!empty($candidates)) {
+            // Calon acak dipindah ke urutan pertama (tukar posisi), pemain lain tetap teracak
+            $first = $candidates[array_rand($candidates)];
+            $index = array_search($first, $playersIds, true);
+            [$playersIds[0], $playersIds[$index]] = [$playersIds[$index], $playersIds[0]];
         }
 
         foreach ($playersIds as $index => $id) {
@@ -494,6 +551,8 @@ class GameController extends Controller
 
         return view('game-views.game-screen', [
             'pollIntervalMs' => max(250, (int) config('game.poll_interval_ms')),
+            // Katalog Toko Item (nama, deskripsi, harga, ikon), sama untuk semua pemain
+            'shopCatalog' => ShopItems::catalogForBrowser(),
         ]);
     }
 
@@ -584,6 +643,7 @@ class GameController extends Controller
         $break = $this->activeBreak($room);
         $isMyTurn = empty($room['endTime']) && $break === null && $latestRound && !$latestRound['isAnswered']
             && $current !== null && $current['id'] === $me;
+        $myPlayer = $room['playersList'][$me] ?? [];
 
         return [
             'version' => $version,
@@ -607,6 +667,15 @@ class GameController extends Controller
             // Saat halaman baru dibuka ($sinceEvent null), event lama tidak dikirim, supaya tidak tampil ulang
             'events' => $sinceEvent === null ? [] : array_values(array_filter($room['events'] ?? [], fn ($event) => (int) $event['id'] > $sinceEvent)),
             'last_event_id' => (int) ($room['eventSeq'] ?? 0),
+            // Toko Item. Isi tas (items) hanya milik browser ini; pemain lain hanya terlihat jumlahnya (itemCount).
+            'shop' => [
+                'enabled' => ShopItems::enabledIn($room),
+                'max_items' => ShopItems::maxItems($room),
+                'can_buy' => $this->shopBuyRefusal($room, $me) === null,
+                'my_score' => (int) ($myPlayer['score'] ?? 0),
+                'my_items' => (object) array_filter(array_map('intval', (array) ($myPlayer['items'] ?? [])), fn ($count) => $count > 0),
+                'my_effects' => ItemEffects::effects($myPlayer),
+            ],
         ];
     }
 
@@ -874,6 +943,8 @@ class GameController extends Controller
         if ($type === 'kicked') {
             $room['playersList'][$playerId]['kicked'] = true;
         }
+        // Item yang dipegang dan efek padanya ikut hilang (efek yang dia pasang ke pemain lain tetap berlaku)
+        ItemEffects::clearPlayer($room, $playerId);
 
         $round = end($room['roundsData']);
         if ($round && !$round['isAnswered']) {
@@ -1037,13 +1108,15 @@ class GameController extends Controller
         $roundNumber = (int) $round['roundNumber'];
         $turn = (int) $round['turnCount'];
 
-        $room['playersList'][$currentPlayer['id']]['score'] = $currentPlayer['score'] - $penalty;
+        $this->addScore($room, $currentPlayer['id'], -$penalty);
         $room['roundsData'][$roundNumber]['timeoutLog'][] = [
             'turn' => $turn,
             'playerId' => $currentPlayer['id'],
             'penalty' => $penalty,
         ];
-        $this->appendTurnLog($room, $roundNumber, 'timeout', $currentPlayer['id'], $turn, null, null, -$penalty);
+        // Giliran ini selesai tanpa tebakan: efek item pemain ini hangus (Safety Net tidak menutup pengurangan waktu habis)
+        $consumed = ItemEffects::consumeTurnEffects($room, $currentPlayer['id']);
+        $this->appendTurnLog($room, $roundNumber, 'timeout', $currentPlayer['id'], $turn, null, null, -$penalty, $consumed ? ['consumed' => $consumed] : []);
         $this->passTurn($room);
 
         $next = $this->currentTurnPlayer($room);
@@ -1116,7 +1189,7 @@ class GameController extends Controller
                 'playerId' => $currentPlayer['id'],
                 'penalty' => $penalty,
             ];
-            $room['playersList'][$currentPlayer['id']]['score'] = $currentPlayer['score'] - $penalty;
+            $this->addScore($room, $currentPlayer['id'], -$penalty);
             $this->appendTurnLog($room, $currentRoundNum, 'hint', $currentPlayer['id'], $turn, $hints[$revealed], null, -$penalty);
             $this->addEvent($room, 'hint', [
                 'playerId' => $currentPlayer['id'],
@@ -1135,6 +1208,151 @@ class GameController extends Controller
                 'penalty' => $penalty,
                 'player_name' => $currentPlayer['name'],
             ], 200);
+        });
+    }
+
+    // ===== Toko Item (lihat config/shop.php, ShopItems dan ItemEffects) =====
+
+    // Alasan toko tidak bisa dipakai sama sekali sekarang (game belum mulai / sudah selesai / toko mati), atau null
+    private function shopRefusal(array $room, string $playerId): ?string
+    {
+        if (!$this->gameAlreadyStarted($room) || empty($room['roundsData'])) {
+            return 'Game belum dimulai.';
+        }
+        if (!empty($room['endTime'])) {
+            return 'Game sudah selesai.';
+        }
+        if (!ShopItems::enabledIn($room)) {
+            return 'Toko item tidak aktif di game ini.';
+        }
+        $player = $room['playersList'][$playerId] ?? null;
+        if ($player === null || !empty($player['leftAt'])) {
+            return 'Kamu sudah tidak ada di game ini.';
+        }
+
+        return null;
+    }
+
+    // Alasan tidak bisa belanja sekarang (aturan umum, tanpa harga / isi tas), atau null. Belanja hanya di luar giliran sendiri.
+    private function shopBuyRefusal(array $room, string $playerId): ?string
+    {
+        if ($refusal = $this->shopRefusal($room, $playerId)) {
+            return $refusal;
+        }
+
+        $round = end($room['roundsData']);
+        $current = $this->currentTurnPlayer($room);
+        // Selama jeda belum ada yang sedang giliran, jadi pemain berikutnya pun masih boleh belanja
+        if (!$round['isAnswered'] && $this->activeBreak($room) === null && $current !== null && $current['id'] === $playerId) {
+            return 'Tidak bisa belanja saat giliranmu sendiri.';
+        }
+
+        return null;
+    }
+
+    /**
+     * Beli 1 item. Harga dari server yang berlaku; expectedPrice = harga yang dilihat browser. Kalau harga server lebih
+     * mahal, pembelian ditolak (supaya tidak membayar lebih dari yang dilihat). Pembelian tidak diumumkan, pemain lain
+     * hanya melihat jumlah item bertambah.
+     */
+    public function shop_buy(Request $request)
+    {
+        $key = (string) $request->input('item', '');
+        $expectedPrice = $request->input('expectedPrice');
+        $expectedPrice = is_numeric($expectedPrice) ? (int) $expectedPrice : null;
+
+        return RoomStore::mutate($this->roomCode($request), function (array &$room) use ($request, $key, $expectedPrice) {
+            $playerId = $this->playerId($request);
+            // Waktu yang sudah habis diproses dulu, supaya aturan "bukan giliranmu" memakai giliran yang benar
+            $this->applyTurnTimeoutIfExpired($room);
+
+            if ($refusal = $this->shopBuyRefusal($room, $playerId)) {
+                return response()->json(['error' => $refusal], 409);
+            }
+            $item = ShopItems::find($key);
+            if ($item === null) {
+                return response()->json(['error' => 'Item tidak ditemukan.'], 422);
+            }
+
+            $player = $room['playersList'][$playerId];
+            $maxItems = ShopItems::maxItems($room);
+            if (ShopItems::heldCount($player) >= $maxItems) {
+                return response()->json(['error' => "Tasmu penuh (maksimal {$maxItems} item). Pakai item dulu."], 422);
+            }
+
+            $price = ShopItems::price($item, $player);
+            if ($expectedPrice !== null && $price > $expectedPrice) {
+                return response()->json(['error' => "Harga {$item['name']} berubah jadi {$price} poin.", 'price' => $price], 409);
+            }
+            if ((int) $player['score'] < $price) {
+                return response()->json(['error' => "Poinmu tidak cukup untuk membeli {$item['name']} ({$price} poin)."], 422);
+            }
+
+            $this->addScore($room, $playerId, -$price);
+            $items = array_map('intval', (array) ($player['items'] ?? []));
+            $items[$key] = ($items[$key] ?? 0) + 1;
+            $room['playersList'][$playerId]['items'] = $items;
+            $room['playersList'][$playerId]['spent'] = (int) ($player['spent'] ?? 0) + $price;
+
+            return response()->json(['success' => true, 'item' => $key, 'itemName' => $item['name'], 'price' => $price], 200);
+        });
+    }
+
+    /**
+     * Pakai 1 item dari tas. Phase 1: semua item boleh dipakai kapan saja (termasuk saat giliran sendiri, efeknya
+     * langsung berlaku untuk giliran itu). Kalau efeknya tidak bisa dipasang (misal slot buff masih terisi), item
+     * tidak berkurang. Pemakaian diumumkan ke semua pemain.
+     */
+    public function shop_use(Request $request)
+    {
+        $key = (string) $request->input('item', '');
+        $targetId = $request->input('target');
+        $targetId = is_string($targetId) && $targetId !== '' ? $targetId : null;
+
+        return RoomStore::mutate($this->roomCode($request), function (array &$room) use ($request, $key, $targetId) {
+            $playerId = $this->playerId($request);
+            $this->applyTurnTimeoutIfExpired($room);
+
+            if ($refusal = $this->shopRefusal($room, $playerId)) {
+                return response()->json(['error' => $refusal], 409);
+            }
+            $item = ShopItems::find($key);
+            $player = $room['playersList'][$playerId];
+            $items = array_map('intval', (array) ($player['items'] ?? []));
+            if ($item === null || ($items[$key] ?? 0) < 1) {
+                return response()->json(['error' => 'Kamu tidak punya item ini.'], 422);
+            }
+            if ($item['use'] === ShopItems::USE_OWN_TURN && $this->actionRefusal($request, $room) !== null) {
+                return response()->json(['error' => "{$item['name']} hanya bisa dipakai saat giliranmu."], 409);
+            }
+            if ($item['target'] === ShopItems::TARGET_SELF) {
+                $targetId = null;
+            }
+
+            if ($error = ItemEffects::apply($room, $playerId, $key, $targetId)) {
+                return response()->json(['error' => $error], 422);
+            }
+
+            $items[$key]--;
+            if ($items[$key] <= 0) {
+                unset($items[$key]);
+            }
+            $room['playersList'][$playerId]['items'] = $items;
+
+            $round = end($room['roundsData']);
+            $target = $targetId !== null ? $room['playersList'][$targetId] : null;
+            $this->appendTurnLog($room, (int) $round['roundNumber'], 'item', $playerId, (int) $round['turnCount'], $key, null, 0,
+                $targetId !== null ? ['targetId' => $targetId] : []);
+            $this->addEvent($room, 'item_used', [
+                'playerId' => $playerId,
+                'playerName' => $player['name'],
+                'item' => $key,
+                'itemName' => $item['name'],
+                'targetId' => $targetId,
+                'targetName' => $target['name'] ?? null,
+            ]);
+
+            return response()->json(['success' => true, 'item' => $key, 'itemName' => $item['name'], 'targetName' => $target['name'] ?? null], 200);
         });
     }
 
@@ -1208,11 +1426,15 @@ class GameController extends Controller
                 $shuffleEachRound = (bool) ($room['shuffleEachRound'] ?? false);
 
                 if ($shuffleEachRound) {
-                    // Urutan diacak ulang dan ronde baru mulai dari order 0 (atau pemain berikutnya kalau dia sudah keluar).
-                    // Pemain dengan order 0 sekarang = pemain pertama ronde sebelumnya, dan dia tidak boleh jalan pertama lagi.
-                    // Log giliran menyimpan playerId (bukan order), jadi ronde lama tidak terpengaruh.
+                    // Urutan diacak ulang dan ronde baru mulai dari order 0 (selalu pemain yang belum keluar).
+                    // Yang tidak boleh jalan pertama: pemenang ronde sebelumnya (sama seperti tanpa acak, ronde baru
+                    // mulai dari pemain setelah pemenang), lalu kalau masih ada pilihan, pemain pertama ronde sebelumnya
+                    // (pemain dengan order 0 sekarang). Log giliran menyimpan playerId (bukan order), jadi ronde lama tidak terpengaruh.
                     $previousFirst = collect($room['playersList'])->first(fn ($player) => $player['order'] !== null && (int) $player['order'] === 0);
-                    $room['playersList'] = $this->shuffle_player_order($room['playersList'], $previousFirst['id'] ?? null);
+                    $room['playersList'] = $this->shuffle_player_order($room['playersList'], [
+                        $currentRound['roundWinner'] ?? null,
+                        $previousFirst['id'] ?? null,
+                    ]);
                     $nextPlayerTurn = $this->nextTurnOrder($room, -1);
                 } else {
                     $nextPlayerTurn = $this->nextTurnOrder($room, (int) $currentRound['currentPlayerTurn']);
@@ -1236,7 +1458,7 @@ class GameController extends Controller
      * Ronde terakhir baru saja terjawab oleh $player: tandai selesai, buat ronde berikutnya (atau akhiri game),
      * lalu mulai jeda ROUND_BREAK_MS dengan popup kalimat yang benar di semua layar.
      */
-    private function finishRound(array &$room, array $player, string $how, string $value, int $points): void
+    private function finishRound(array &$room, array $player, string $how, string $value, int $points, array $modifiers = []): void
     {
         $round = end($room['roundsData']);
         $roundNumber = (int) $round['roundNumber'];
@@ -1253,6 +1475,7 @@ class GameController extends Controller
             'how' => $how, // letter | sentence
             'value' => $value,
             'points' => $points,
+            'modifiers' => $modifiers, // efek item pada tebakan terakhir
             'answer' => trim(strtoupper((string) $round['currentWord'])),
             'roundNumber' => $roundNumber,
             'orderShuffled' => $orderShuffled, // tidak pernah true di ronde terakhir
@@ -1296,14 +1519,17 @@ class GameController extends Controller
             $remainingLettersCount = strlen($remainingLetters);
 
             $correct = $sentence === $currentWord;
-            $score = $correct ? 100 + ($remainingLettersCount * 20) : $remainingLettersCount * -20;
+            $baseScore = (int) ($correct ? 100 + ($remainingLettersCount * 20) : $remainingLettersCount * -20);
 
-            $room['playersList'][$currentPlayer['id']]['score'] = $currentPlayer['score'] + $score;
-            $this->appendTurnLog($room, $currentRoundNum, 'sentence', $currentPlayer['id'], $turnCount, $sentenceForLog, $correct, (int) $score);
+            // Efek item (Double Point, Safety Net, Half Point, ...) dihitung dan dihabiskan di sini
+            $result = ItemEffects::applyGuessPoints($room, $currentPlayer['id'], $baseScore);
+            $score = $result['points'];
+            $this->addScore($room, $currentPlayer['id'], $score);
+            $this->appendTurnLog($room, $currentRoundNum, 'sentence', $currentPlayer['id'], $turnCount, $sentenceForLog, $correct, $score, $this->modifierLogData($result));
 
             if ($correct) {
-                $this->finishRound($room, $currentPlayer, 'sentence', $sentenceForLog, (int) $score);
-                return response()->json(['state' => 'next_round'], 200);
+                $this->finishRound($room, $currentPlayer, 'sentence', $sentenceForLog, $score, $result['modifiers']);
+                return response()->json(['state' => 'next_round', 'points' => $score, 'modifiers' => $result['modifiers']], 200);
             }
 
             $this->passTurn($room);
@@ -1312,10 +1538,11 @@ class GameController extends Controller
                 'playerName' => $currentPlayer['name'],
                 'value' => $sentenceForLog,
                 'correct' => false,
-                'points' => (int) $score,
+                'points' => $score,
+                'modifiers' => $result['modifiers'],
             ]);
 
-            return response()->json(['state' => 'next_turn'], 200);
+            return response()->json(['state' => 'next_turn', 'points' => $score, 'modifiers' => $result['modifiers']], 200);
         });
     }
 
@@ -1355,7 +1582,7 @@ class GameController extends Controller
                 if ($char === $letter) { $occurrences++; }
             }
 
-            $score = $occurrences > 0 ? 25 + (round(100 / $occurrences)) : -25;
+            $baseScore = (int) ($occurrences > 0 ? 25 + (round(100 / $occurrences)) : -25);
 
             $guessedLetters[] = $letter;
             unset($availableLetters[$key]);
@@ -1363,12 +1590,15 @@ class GameController extends Controller
 
             $room['roundsData'][$currentRoundNum]['availableLetters'] = $availableLetters;
             $room['roundsData'][$currentRoundNum]['guessedLetters'] = $guessedLetters;
-            $room['playersList'][$currentPlayer['id']]['score'] = $currentPlayer['score'] + $score;
-            $this->appendTurnLog($room, $currentRoundNum, 'letter', $currentPlayer['id'], $turnCount, $letter, $occurrences > 0, (int) $score);
+            // Efek item (Double Point, Safety Net, Half Point, ...) dihitung dan dihabiskan di sini
+            $result = ItemEffects::applyGuessPoints($room, $currentPlayer['id'], $baseScore);
+            $score = $result['points'];
+            $this->addScore($room, $currentPlayer['id'], $score);
+            $this->appendTurnLog($room, $currentRoundNum, 'letter', $currentPlayer['id'], $turnCount, $letter, $occurrences > 0, $score, $this->modifierLogData($result));
 
             if ($allRevealed) {
-                $this->finishRound($room, $currentPlayer, 'letter', $letter, (int) $score);
-                return response()->json(['state' => 'next_round'], 200);
+                $this->finishRound($room, $currentPlayer, 'letter', $letter, $score, $result['modifiers']);
+                return response()->json(['state' => 'next_round', 'points' => $score, 'modifiers' => $result['modifiers']], 200);
             }
 
             $this->passTurn($room);
@@ -1377,10 +1607,11 @@ class GameController extends Controller
                 'playerName' => $currentPlayer['name'],
                 'value' => $letter,
                 'correct' => $occurrences > 0,
-                'points' => (int) $score,
+                'points' => $score,
+                'modifiers' => $result['modifiers'],
             ]);
 
-            return response()->json(['state' => 'next_turn'], 200);
+            return response()->json(['state' => 'next_turn', 'points' => $score, 'modifiers' => $result['modifiers']], 200);
         });
     }
 
@@ -1388,9 +1619,15 @@ class GameController extends Controller
     {
         $room = $this->roomSnapshot($request);
         $scoreBoard = $this->getScoreLeaderboard(['playersList' => RoomPlayers::listForBrowser($room)]);
+        // Total belanja Toko Item per pemain (rahasia selama game, ditampilkan setelah game selesai)
+        $shopEnabled = ShopItems::enabledIn($room);
+        foreach ($scoreBoard as $index => $player) {
+            $scoreBoard[$index]['spent'] = $shopEnabled ? (int) ($room['playersList'][$player['id']]['spent'] ?? 0) : null;
+        }
 
         return view('game-views.game-over-screen', [
             'leaderBoard' => $scoreBoard,
+            'shopEnabled' => $shopEnabled,
             'summary' => $this->buildGameSummary($room),
         ]);
     }
@@ -1499,6 +1736,15 @@ class GameController extends Controller
                 'value' => $event['value'] ?? null,
                 'correct' => $event['correct'] ?? null,
                 'points' => (int) ($event['points'] ?? 0),
+                // Toko Item: nama item (baris "item"), target, dan efek item pada tebakan / waktu habis
+                'itemName' => ($event['type'] ?? '') === 'item' ? ShopItems::name((string) ($event['value'] ?? '')) : null,
+                'target' => isset($event['targetId']) ? $playerName($event['targetId']) : null,
+                'basePoints' => isset($event['basePoints']) ? (int) $event['basePoints'] : null,
+                'modifiers' => array_map(fn ($modifier) => [
+                    'item' => (string) ($modifier['item'] ?? ''),
+                    'name' => ShopItems::name((string) ($modifier['item'] ?? '')),
+                    'result' => (string) ($modifier['result'] ?? ItemEffects::RESULT_NONE),
+                ], array_merge((array) ($event['modifiers'] ?? []), (array) ($event['consumed'] ?? []))),
             ], $round['turnLog'] ?? []);
 
             $summary[] = [

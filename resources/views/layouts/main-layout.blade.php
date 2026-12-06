@@ -57,6 +57,12 @@
             min-height: 0; /* supaya area ini boleh lebih pendek dari isinya, lalu di-scroll */
             overflow-y: auto;
         }
+        /* Pembungkus area tengah: ikut menyusut seperti area tengahnya, dan memotong panel yang
+           disembunyikan di luar sisinya (laci Toko Item), supaya halaman tidak bisa digeser ke samping */
+        .main-content-wrapper {
+            min-height: 0;
+            overflow: hidden;
+        }
         .main-header-area p,
         #header-screen-title {
             white-space: nowrap;
@@ -175,6 +181,9 @@
                 </div>
             </div>
         </div>
+        {{-- Pembungkus area tengah, supaya panel yang menumpuk di atasnya (stack content-overlay, misal laci Toko Item
+             di game screen) bisa ditempel di antara header dan footer dengan position: absolute --}}
+        <div class="main-content-wrapper w-100 flex-grow-1 d-flex flex-column position-relative">
         @hasSection('full-content')
             {{-- Halaman dengan tata letak sendiri yang mengisi seluruh area tengah dan mengatur scroll-nya sendiri
                  (misal Admin Panel dengan menu samping) --}}
@@ -188,6 +197,8 @@
                 </div>
             </div>
         @endif
+            @stack('content-overlay')
+        </div>
         <div class="w-100 bg-secondary-subtle main-footer-area d-flex align-items-center gap-2 py-1 px-3 rounded-bottom-4">
             <button type="button" class="btn btn-link btn-sm p-0 fw-bold text-decoration-none flex-shrink-0" onclick="displayGameRules();"><i class="bi bi-book pe-1"></i>Game Rules</button>
             <div class="flex-grow-1" style="min-width: 0;">
@@ -330,6 +341,15 @@
                                 juga dilewati gilirannya, <b>tanpa pengurangan poin</b>, sampai dia online lagi.<br>
                                 Kalau host offline, host pindah ke pemain lain yang masih online.
                                 Host bisa mengeluarkan pemain dan mengakhiri game lebih awal dari "Detail Room" (klik nama room di atas).
+                            </li>
+                            <li>
+                                <b>Toko Item</b> (kalau diaktifkan host di "Pengaturan Lainnya"): buka tab <b>Toko</b> di sisi kanan layar game.<br>
+                                Item dibeli dengan <b>poin</b>, dan hanya bisa dibeli <b>saat bukan giliranmu</b>. Jumlah item yang boleh dipegang dibatasi host.<br>
+                                Item di tab <b>Item</b> bisa dipakai kapan saja. Kalau dipakai saat giliranmu, efeknya langsung berlaku di giliran itu; selain itu di giliranmu berikutnya.
+                                Efeknya hangus setelah giliran itu selesai (menebak atau waktu habis), tapi tetap menunggu kalau gilirannya dilewati.<br>
+                                Hanya 1 item penambah poin (Safety Net / Double Point) yang bisa aktif sekaligus, dan setiap pemain hanya bisa terkena 1 Half Point sekaligus.
+                                Item yang tidak bisa dipakai tidak berkurang.<br>
+                                Isi tas pemain lain rahasia, hanya jumlahnya yang terlihat (angka merah di avatar). Setiap item yang dipakai diumumkan ke semua pemain.
                             </li>
                             <li>
                                 <b>Jika "Acak Urutan Tiap Ronde" dicentang</b> (di "Pengaturan Lainnya" saat lobby), urutan giliran diacak ulang setiap ronde baru.<br>

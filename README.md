@@ -58,6 +58,12 @@ To make an account an admin, open its file in `storage/app/private/users/<id>.js
 
 Every account can change its display name and password under **Pengaturan** in the same dropdown.
 
+### Toko Item (shop)
+
+When the host leaves **Toko Item** on (lobby, "Pengaturan Lainnya"), players can spend their points on items while it's not their turn, then use them from the **Item** tab on the right side of the game screen. The host also picks how many items a player may hold (default 3).
+
+Every item's name, description, price and icon is in `config/shop.php`, so prices are easy to tune. Item icons are in `public/images/item-icons/` (one SVG per item, named after the item); replace a file to change its icon. If you use `php artisan config:cache`, run it again after editing `config/shop.php`.
+
 ## Another Credits Section
 Here are the credits section for what other components I used to make this game :
 1. [Laravel 13](https://github.com/laravel/laravel)

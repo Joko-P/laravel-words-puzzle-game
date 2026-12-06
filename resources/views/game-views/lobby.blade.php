@@ -135,6 +135,8 @@
                 $initialRounds = $hasOld ? old('jumlahRonde') : $lobbySettings['rounds'];
                 $initialTimer = $hasOld ? old('batasWaktu', 0) : $lobbySettings['turnTimeLimit'];
                 $initialShuffle = $hasOld ? (bool) old('acakUrutan') : $lobbySettings['shuffleEachRound'];
+                $initialShop = $hasOld ? (bool) old('tokoItem', true) : $lobbySettings['shopEnabled'];
+                $initialMaxItems = (int) ($hasOld ? old('maksItem', $lobbySettings['maxItems']) : $lobbySettings['maxItems']);
             @endphp
             <div class="h-100 border border-dark rounded-2 bg-white p-3 d-flex flex-column">
                 {{-- Pack yang dipilih host, terlihat oleh semua pemain (diperbarui lewat polling) --}}
@@ -181,6 +183,22 @@
                                             <div class="form-check mt-1 mb-0 small">
                                                 <input class="form-check-input border-dark-subtle" type="checkbox" name="acakUrutan" value="1" id="acakUrutanInput" @checked($initialShuffle)>
                                                 <label class="form-check-label" for="acakUrutanInput" title="Urutan giliran pemain diacak ulang setiap ronde baru">Acak Urutan Tiap Ronde</label>
+                                            </div>
+                                        </div>
+                                        <div class="col d-flex align-items-center gap-2">
+                                            {{-- Hidden "0" dulu, supaya checkbox yang tidak dicentang tetap terkirim (bawaannya aktif) --}}
+                                            <input type="hidden" name="tokoItem" value="0">
+                                            <div class="form-check mt-1 mb-0 small text-nowrap">
+                                                <input class="form-check-input border-dark-subtle" type="checkbox" name="tokoItem" value="1" id="tokoItemInput" @checked($initialShop)>
+                                                <label class="form-check-label" for="tokoItemInput" title="Pemain bisa membeli item dengan poin saat bukan gilirannya">Toko Item</label>
+                                            </div>
+                                            <div class="input-group input-group-sm mt-1" style="max-width: 9rem;" title="Jumlah item yang boleh dipegang sekaligus">
+                                                <span class="input-group-text border-dark-subtle">Maks</span>
+                                                <select class="form-select border-dark-subtle" name="maksItem" id="maksItemInput">
+                                                    @foreach ($maxItemsOptions as $option)
+                                                        <option value="{{ $option }}" @selected($initialMaxItems === $option)>{{ $option }} item</option>
+                                                    @endforeach
+                                                </select>
                                             </div>
                                         </div>
                                     </div>
@@ -238,6 +256,8 @@
         const roundsInput = $("#jumlahRondeInput");
         const timerInput = $("#batasWaktuInput");
         const shuffleInput = $("#acakUrutanInput");
+        const shopInput = $("#tokoItemInput");
+        const maxItemsInput = $("#maksItemInput");
 
         // Pilihan host (urut sesuai saat dipilih). Pack yang file-nya sudah tidak ada dibuang.
         let selectedPacks = isHost ? @json($initialPacks).filter(id => packsById[id]) : [];
@@ -353,6 +373,8 @@
                 rounds: rounds >= 1 && rounds <= 16 ? rounds : '',
                 turnTimeLimit: timer >= 0 && timer <= 600 ? timer : 0,
                 shuffleEachRound: shuffleInput.is(':checked') ? 1 : 0,
+                shopEnabled: shopInput.is(':checked') ? 1 : 0,
+                maxItems: parseInt(maxItemsInput.val(), 10) || '',
             };
         }
 
@@ -485,7 +507,11 @@
                 scheduleSave(700);
             });
             timerInput.on('input', () => scheduleSave(700));
-            roundsInput.add(timerInput).add(shuffleInput).on('change', () => scheduleSave(0));
+            roundsInput.add(timerInput).add(shuffleInput).add(shopInput).add(maxItemsInput).on('change', () => scheduleSave(0));
+            // Maks item hanya berarti kalau toko aktif
+            const syncMaxItems = () => maxItemsInput.prop('disabled', !shopInput.is(':checked'));
+            shopInput.on('change', syncMaxItems);
+            syncMaxItems();
 
             $("#startGameForm").on('submit', function(e) {
                 if (!selectedPacks.length) {
@@ -516,6 +542,7 @@
             if (settings.shuffleEachRound) {
                 area.append(badge('bi-shuffle', 'Urutan diacak tiap ronde'));
             }
+            area.append(badge('bi-shop', settings.shopEnabled ? `Toko item (maks ${settings.maxItems} item)` : 'Tanpa toko item'));
         }
 
         // Dari polling (semua pemain) dan dari balasan simpan pengaturan (host)

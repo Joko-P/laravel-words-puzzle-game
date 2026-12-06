@@ -113,7 +113,142 @@
         background-color: var(--bs-secondary);
         color: var(--bs-white);
     }
+
+    /* Jumlah item Toko yang dipegang pemain, di sudut kanan atas avatar (sudut kanan bawah untuk ikon offline) */
+    .player-item-count{
+        position: absolute;
+        right: -0.25rem;
+        top: -0.25rem;
+        font-size: 0.65rem;
+        line-height: 1;
+        padding: 0.2rem 0.35rem;
+    }
+
+    /* ===== Laci Toko Item (partials/shop-drawer) =====
+       Menempel di sisi kanan area tengah (lihat .main-content-wrapper di layout). Tertutup = digeser keluar ke kanan,
+       hanya tab "pembatas buku" yang terlihat. Lebar maksimal 32rem; di layar sempit sampai tab-nya 2.5rem dari kiri. */
+    .shop-drawer{
+        --shop-tab-width: 2.25rem;
+        position: absolute;
+        top: 0;
+        right: 0;
+        bottom: 0;
+        width: min(32rem, calc(100% - 2.5rem - var(--shop-tab-width)));
+        transform: translateX(100%);
+        transition: transform 0.3s ease;
+        z-index: 1030; /* di bawah modal Bootstrap dan SweetAlert */
+    }
+
+    .shop-drawer.open{
+        transform: translateX(0);
+    }
+
+    .shop-drawer-panel{
+        height: 100%;
+        display: flex;
+        flex-direction: column;
+        background-color: var(--bs-white);
+        border-left: 2px solid var(--bs-dark);
+        box-shadow: none;
+        transition: box-shadow 0.3s ease;
+    }
+
+    .shop-drawer.open .shop-drawer-panel{
+        box-shadow: -0.5rem 0 1.5rem rgba(0, 0, 0, 0.2);
+    }
+
+    .shop-drawer-body{
+        flex-grow: 1;
+        min-height: 0;
+        overflow-y: auto;
+    }
+
+    .shop-drawer-tabs{
+        position: absolute;
+        right: 100%;
+        top: 1rem;
+        display: flex;
+        flex-direction: column;
+        gap: 0.375rem;
+    }
+
+    .shop-tab{
+        position: relative;
+        width: var(--shop-tab-width);
+        padding: 0.5rem 0;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 0.25rem;
+        border: 2px solid var(--bs-dark);
+        border-right: none;
+        border-radius: 0.5rem 0 0 0.5rem;
+        color: var(--bs-white);
+        font-weight: bold;
+        font-size: 0.875rem;
+        box-shadow: -0.125rem 0.125rem 0.375rem rgba(0, 0, 0, 0.2);
+    }
+
+    .shop-tab-shop{
+        background-color: var(--bs-warning);
+        color: var(--bs-dark);
+    }
+
+    .shop-tab-items{
+        background-color: var(--bs-primary);
+    }
+
+    .shop-tab.active{
+        background-color: var(--bs-white);
+        color: var(--bs-dark);
+    }
+
+    .shop-tab.disabled-look{
+        filter: grayscale(0.8);
+        opacity: 0.85;
+    }
+
+    /* Teks tab ditulis tegak, dibaca dari bawah ke atas seperti pembatas buku */
+    .shop-tab-label{
+        writing-mode: vertical-rl;
+        transform: rotate(180deg);
+    }
+
+    .shop-tab-badge{
+        position: absolute;
+        top: -0.4rem;
+        left: -0.4rem;
+        font-size: 0.65rem;
+    }
+
+    .shop-item-card{
+        display: flex;
+        flex-direction: row;
+        gap: 0.75rem;
+        align-items: flex-start;
+        padding: 0.625rem;
+        border: 1px solid var(--bs-border-color);
+        border-radius: 0.5rem;
+        background-color: var(--bs-light);
+    }
+
+    .shop-item-icon{
+        width: 3rem;
+        height: 3rem;
+        flex-shrink: 0;
+        object-fit: contain;
+    }
+
+    /* Di HP, tab laci menempel di kanan isi game: beri ruang supaya tidak menutupi tombol huruf */
+    @media (max-width: 767.98px){
+        .main-content-area.has-shop-drawer{
+            padding-right: 2.5rem;
+        }
+    }
 </style>
+@endpush
+@push('content-overlay')
+    @include('game-views.partials.shop-drawer')
 @endpush
 @section('content')
 <div class="mb-2" id="words-display-area">
@@ -387,7 +522,7 @@
             // Notifikasi aksi pemain lain (bukan saat halaman baru dibuka, dan tidak menimpa popup jeda)
             if (lastEventId !== null && !breakPopupOpen) {
                 const others = (result.events || []).filter(event =>
-                    ['letter', 'sentence', 'hint', 'left', 'kicked', 'skipped', 'host_changed'].includes(event.type)
+                    ['letter', 'sentence', 'hint', 'left', 'kicked', 'skipped', 'host_changed', 'item_used'].includes(event.type)
                     // Aksi sendiri tidak perlu diberitahu, kecuali host pindah ke kamu
                     && (event.playerId !== myId || event.type === 'host_changed')
                 );
@@ -417,10 +552,12 @@
                 <i class="bi bi-arrow-clockwise ps-2" style="cursor: pointer;" id="reloadGameScreen"></i>
             `);
 
+            shopState = result.shop || null; // dipakai displayPlayersTurn (jumlah item di avatar)
             displayLeaderboard(result.leaderboard);
             if (latestRound) { displayBaseWords(latestRound); }
             displayPlayersTurn(result.players_turn);
             displayHints(result.hints);
+            applyShop(result.shop, isMyTurn && !wasMyTurn);
 
             // Jeda dari server: popup sekali per jeda, lalu data lengkap dimuat tepat saat jedanya selesai
             clearTimeout(breakEndTimer);
@@ -519,7 +656,10 @@
 
             if (br.type === 'round_end') {
                 body.append(line('my-2 fw-bold fs-4').text(`"${br.answer}"`));
-                body.append(line().append('Ditebak oleh ', $("<b>").text(who(br.playerId, br.playerName)), ` (+${br.points} poin)`));
+                body.append(line().append('Ditebak oleh ', $("<b>").text(who(br.playerId, br.playerName)), ` (${br.points >= 0 ? '+' : ''}${br.points} poin)`));
+                if (br.modifiers && br.modifiers.length) {
+                    body.append(line('small fw-semibold text-primary').text(modifiersText(br.modifiers)));
+                }
                 if (br.lastRound) {
                     body.append(line('mt-2 fw-bold').text('Itu ronde terakhir! Menuju hasil akhir...'));
                 } else {
@@ -567,6 +707,12 @@
                 icon = 'error';
                 title = `${event.playerName} menebak "${event.value}"`;
                 text = `Salah, ${event.points} poin`;
+            } else if (event.type === 'item_used') {
+                // Pemakaian item selalu diumumkan; target "kamu" kalau item dipakai ke browser ini
+                const toMe = event.targetId === myId;
+                icon = toMe ? 'warning' : 'info';
+                title = `${event.playerName} memakai ${event.itemName}` + (event.targetId ? ` ke ${toMe ? 'kamu' : event.targetName}` : '');
+                text = toMe && event.item === 'half_point' ? 'Poin tebakan benarmu di giliran berikutnya jadi setengah!' : '';
             } else if (event.type === 'hint') {
                 title = `${event.playerName} membuka hint ${event.hintNumber}/${event.hintsTotal} (${event.points < 0 ? `${event.points} poin` : 'gratis'})`;
                 text = event.value;
@@ -584,6 +730,10 @@
             } else if (event.type === 'host_changed') {
                 title = event.playerId === myId ? 'Kamu sekarang host room ini' : `${event.playerName} sekarang host room ini`;
                 text = event.oldHostName ? `${event.oldHostName} sedang offline.` : '';
+            }
+
+            if ((event.type === 'letter' || event.type === 'sentence') && event.modifiers && event.modifiers.length) {
+                text = `${text} (${modifiersText(event.modifiers)})`;
             }
 
             Swal.fire({
@@ -747,6 +897,10 @@
                             .attr('src',element.profilePicPath)
                         )
                         .append(offline ? $("<i>").addClass('bi bi-wifi-off player-offline-icon') : null)
+                        .append(!left && shopState && shopState.enabled && element.itemCount > 0
+                            ? $("<span>").addClass('badge rounded-pill text-bg-danger player-item-count')
+                                .attr('title', `${element.itemCount} item`).text(element.itemCount)
+                            : null)
                     )
                     .append($("<p>")
                         .addClass('fw-bold text-center m-0')
@@ -892,10 +1046,26 @@
             fetchState(true);
         });
 
+        // Efek item pada tebakan sendiri ditampilkan sebagai notifikasi. Kalau ronde selesai, popup jedanya yang menampilkannya.
+        function showOwnGuessResult(result) {
+            if (result && result.state === 'next_turn' && result.modifiers && result.modifiers.length) {
+                Swal.fire({
+                    toast: true,
+                    position: 'top',
+                    icon: result.points >= 0 ? 'success' : 'error',
+                    titleText: `${result.points > 0 ? '+' : ''}${result.points} poin`,
+                    text: modifiersText(result.modifiers),
+                    timer: 4000,
+                    timerProgressBar: true,
+                    showConfirmButton: false,
+                });
+            }
+        }
+
         $("button.guess-the-letter-btn").on('click', function() {
             const letter = $(this).val();
             if (letter) {
-                sendAction("{{ route('game.guess-the-letter', ['roomCode' => $currentRoom['code']]) }}", { letter: letter });
+                sendAction("{{ route('game.guess-the-letter', ['roomCode' => $currentRoom['code']]) }}", { letter: letter }, showOwnGuessResult);
             }
         });
 
@@ -908,10 +1078,310 @@
         guessTheSentenceButton.on('click', function() {
             const sentence = guessTheSentenceInput.val();
             if (sentence && isMyTurn) {
-                sendAction("{{ route('game.guess-the-sentence', ['roomCode' => $currentRoom['code']]) }}", { sentence: sentence });
+                sendAction("{{ route('game.guess-the-sentence', ['roomCode' => $currentRoom['code']]) }}", { sentence: sentence }, showOwnGuessResult);
                 guessTheSentenceInput.val('');
             }
         });
+
+        // ===== Toko Item =====
+        // Katalog dari config/shop.php. Isi tas, skor dan "boleh belanja" datang dari polling (result.shop);
+        // harga yang ditampilkan hanya perkiraan, server yang memutuskan harga sebenarnya.
+        const shopCatalog = @json($shopCatalog);
+        const shopItemsByKey = Object.fromEntries(shopCatalog.items.map(item => [item.key, item]));
+        const shopBuyUrl = "{{ route('game.shop-buy', ['roomCode' => $currentRoom['code']]) }}";
+        const shopUseUrl = "{{ route('game.shop-use', ['roomCode' => $currentRoom['code']]) }}";
+        const shopDrawer = $("#shopDrawer");
+        var shopState = null;           // result.shop terakhir
+        var shopActionRunning = false;
+        var shopActiveTab = 'shop';
+        var shopTargetPickerFor = null; // key item yang sedang memilih target
+        var shopRenderKey = null;       // supaya isi laci tidak dibuat ulang kalau tidak ada yang berubah
+
+        function itemName(key) {
+            return shopItemsByKey[key] ? shopItemsByKey[key].name : key;
+        }
+
+        function shopPrice(item, score) {
+            if (typeof item.price === 'number') {
+                return item.price;
+            }
+            return Math.max(item.price.min, Math.ceil(Math.max(0, score) * item.price.percent / 100));
+        }
+
+        function heldCount() {
+            return shopState ? Object.values(shopState.my_items || {}).reduce((sum, count) => sum + count, 0) : 0;
+        }
+
+        function playerNameById(id) {
+            const player = lastPlayersTurn.find(p => p.id === id);
+            return player ? player.name : '-';
+        }
+
+        // Teks efek item pada satu tebakan, misal "Double Point ×2 · Half Point ½"
+        function modifiersText(modifiers) {
+            return (modifiers || []).map(modifier => {
+                const name = itemName(modifier.item);
+                switch (modifier.result) {
+                    case 'double': return `${name} ×2`;
+                    case 'halved': return `${name} ½`;
+                    case 'saved': return `${name}: poin aman`;
+                    case 'failed': return `${name} rusak! (×1)`;
+                    case 'double_penalty': return `${name}: pengurangan ×2`;
+                    default: return `${name} hangus`;
+                }
+            }).join(' · ');
+        }
+
+        function setShopOpen(open, tab) {
+            if (tab) {
+                shopActiveTab = tab;
+                shopTargetPickerFor = null;
+                shopRenderKey = null;
+            }
+            shopDrawer.toggleClass('open', open);
+            renderShop();
+        }
+
+        $(".shop-tab").on('click', function() {
+            const tab = $(this).attr('data-shop-tab');
+            const open = shopDrawer.hasClass('open');
+            setShopOpen(!(open && shopActiveTab === tab), tab);
+        });
+        $("#shopDrawerClose").on('click', () => setShopOpen(false));
+        $(document).on('keydown', function(e) {
+            if (e.key === 'Escape' && shopDrawer.hasClass('open') && !Swal.isVisible()) {
+                setShopOpen(false);
+            }
+        });
+
+        function applyShop(shop, turnJustStarted) {
+            shopState = shop;
+            const enabled = !!(shop && shop.enabled) && !gameOver;
+            shopDrawer.toggleClass('d-none', !enabled);
+            $(".main-content-area").toggleClass('has-shop-drawer', enabled);
+            if (!enabled) {
+                return;
+            }
+            // Giliranmu dimulai: laci ditutup supaya papan dan tombol terlihat
+            if (turnJustStarted && shopDrawer.hasClass('open')) {
+                shopDrawer.removeClass('open');
+            }
+            renderShop();
+        }
+
+        function renderShop() {
+            if (!shopState || !shopState.enabled) {
+                return;
+            }
+            const score = shopState.my_score;
+            const held = heldCount();
+            const maxItems = shopState.max_items;
+            const open = shopDrawer.hasClass('open');
+
+            $("#shopMyScore").text(score);
+            $("#shopHeldCount").text(held);
+            $("#shopMaxItems").text(maxItems);
+            $("#shopItemsBadge").text(held).toggleClass('d-none', held === 0);
+            $(".shop-tab").each(function() {
+                $(this).toggleClass('active', open && $(this).attr('data-shop-tab') === shopActiveTab)
+                    .attr('aria-selected', open && $(this).attr('data-shop-tab') === shopActiveTab ? 'true' : 'false');
+            });
+            $(".shop-tab-shop").toggleClass('disabled-look', !shopState.can_buy);
+            $("#shopDrawerTitle").text(shopActiveTab === 'shop' ? 'Toko Item' : 'Item Kamu');
+            $("#shopPane").toggleClass('d-none', shopActiveTab !== 'shop');
+            $("#itemsPane").toggleClass('d-none', shopActiveTab !== 'items');
+
+            const key = JSON.stringify([shopState, shopActiveTab, shopTargetPickerFor, shopActionRunning, isMyTurn,
+                lastPlayersTurn.map(p => [p.id, p.name, !!p.leftAt, p.effects || null])]);
+            if (key === shopRenderKey) {
+                return;
+            }
+            shopRenderKey = key;
+
+            if (shopActiveTab === 'shop') {
+                renderShopCatalog(score, held, maxItems);
+            } else {
+                renderItemsPane();
+            }
+        }
+
+        function itemCard(item) {
+            const card = $("<div>").addClass("shop-item-card");
+            if (item.icon) {
+                card.append($("<img>").addClass("shop-item-icon").attr({ src: item.icon, alt: '' }));
+            }
+            const body = $("<div>").addClass("flex-grow-1 min-w-0 d-flex flex-column gap-1");
+            card.append(body);
+            return { card: card, body: body };
+        }
+
+        function renderShopCatalog(score, held, maxItems) {
+            let notice = '';
+            if (!shopState.can_buy) {
+                notice = isMyTurn ? 'Sedang giliranmu. Belanja hanya bisa saat bukan giliranmu.' : 'Toko sedang tidak bisa dipakai.';
+            } else if (held >= maxItems) {
+                notice = `Tasmu penuh (${maxItems} item). Pakai item dulu sebelum membeli lagi.`;
+            }
+            $("#shopBuyNotice").text(notice).toggleClass('d-none', notice === '');
+
+            const catalog = $("#shopCatalog").empty();
+            shopCatalog.groups.forEach(group => {
+                const items = shopCatalog.items.filter(item => item.group === group.key);
+                if (!items.length) {
+                    return;
+                }
+                const section = $("<div>").addClass("d-flex flex-column gap-2");
+                section.append($("<h6>").addClass("fw-bold m-0").text(group.label));
+                items.forEach(item => {
+                    const price = shopPrice(item, score);
+                    let reason = '';
+                    if (!shopState.can_buy) {
+                        reason = 'Tidak bisa belanja sekarang';
+                    } else if (held >= maxItems) {
+                        reason = 'Tasmu penuh';
+                    } else if (score < price) {
+                        reason = 'Poinmu tidak cukup';
+                    }
+
+                    const parts = itemCard(item);
+                    parts.body
+                        .append($("<div>").addClass("d-flex flex-row align-items-start gap-2")
+                            .append($("<span>").addClass("fw-bold flex-grow-1").text(item.name))
+                            .append($("<span>").addClass("badge text-bg-warning text-nowrap").text(`${price} poin`)))
+                        .append($("<p>").addClass("small m-0").text(item.description))
+                        .append($("<div>").addClass("d-flex justify-content-end")
+                            .append($("<button>").attr({ type: 'button', title: reason || `Beli ${item.name}` })
+                                .addClass("btn btn-sm btn-dark shop-buy-button")
+                                .attr('data-item', item.key).attr('data-price', String(price))
+                                .prop('disabled', reason !== '' || shopActionRunning)
+                                .append($("<i>").addClass("bi bi-cart-plus pe-1"), reason || 'Beli')));
+                    section.append(parts.card);
+                });
+                catalog.append(section);
+            });
+        }
+
+        function renderItemsPane() {
+            // Efek yang sedang menunggu giliranmu
+            const effects = shopState.my_effects || {};
+            const effectsList = $("#itemsEffectsList").empty();
+            if (effects.buff) {
+                effectsList.append($("<div>").addClass("small")
+                    .append($("<i>").addClass("bi bi-stars text-success pe-1"), $("<b>").text(itemName(effects.buff)),
+                        isMyTurn ? ' berlaku di giliran ini.' : ' berlaku di giliranmu berikutnya.'));
+            }
+            if (effects.half) {
+                effectsList.append($("<div>").addClass("small text-danger")
+                    .append($("<i>").addClass("bi bi-heartbreak-fill pe-1"), $("<b>").text(itemName('half_point')),
+                        ' dari ', $("<b>").text(playerNameById(effects.half)), ': poin tebakan benarmu berikutnya jadi setengah.'));
+            }
+            $("#itemsEffectsArea").toggleClass('d-none', !effects.buff && !effects.half);
+
+            const list = $("#itemsList").empty();
+            const owned = Object.entries(shopState.my_items || {}).filter(([key, count]) => count > 0 && shopItemsByKey[key]);
+            $("#itemsEmpty").toggleClass('d-none', owned.length > 0);
+
+            owned.forEach(([key, count]) => {
+                const item = shopItemsByKey[key];
+                const parts = itemCard(item);
+                parts.body
+                    .append($("<div>").addClass("d-flex flex-row align-items-start gap-2")
+                        .append($("<span>").addClass("fw-bold flex-grow-1").text(item.name))
+                        .append($("<span>").addClass("badge text-bg-primary").text(`×${count}`)))
+                    .append($("<p>").addClass("small m-0").text(item.description));
+
+                const actions = $("<div>").addClass("d-flex flex-row flex-wrap justify-content-end gap-1");
+                if (item.target === 'other' && shopTargetPickerFor === key) {
+                    // Pilih target: pemain lain yang masih ada di game
+                    const targets = lastPlayersTurn.filter(p => p.id !== myId && !p.leftAt);
+                    const picker = $("<div>").addClass("w-100 d-flex flex-column gap-1");
+                    picker.append($("<span>").addClass("small fw-semibold").text('Pakai ke siapa?'));
+                    targets.forEach(player => {
+                        picker.append($("<button>").attr('type', 'button')
+                            .addClass("btn btn-sm btn-outline-danger text-start shop-use-button")
+                            .attr('data-item', key).attr('data-target', player.id)
+                            .prop('disabled', shopActionRunning)
+                            .text(player.name));
+                    });
+                    if (!targets.length) {
+                        picker.append($("<span>").addClass("small text-muted").text('Tidak ada pemain lain.'));
+                    }
+                    picker.append($("<button>").attr('type', 'button').addClass("btn btn-sm btn-secondary align-self-end shop-target-cancel").text('Batal'));
+                    actions.append(picker);
+                } else {
+                    actions.append($("<button>").attr('type', 'button')
+                        .addClass(`btn btn-sm ${item.target === 'other' ? 'btn-danger shop-pick-target' : 'btn-success shop-use-button'}`)
+                        .attr('data-item', key)
+                        .prop('disabled', shopActionRunning)
+                        .append($("<i>").addClass("bi bi-lightning-charge-fill pe-1"), 'Pakai'));
+                }
+                parts.body.append(actions);
+                list.append(parts.card);
+            });
+        }
+
+        function shopRequest(url, data, onSuccess) {
+            if (shopActionRunning) { return; }
+            shopActionRunning = true;
+            renderShop();
+
+            $.ajax({
+                type: "POST",
+                url: url,
+                data: Object.assign({ "_token": csrfToken }, data),
+                success: function(result) {
+                    if (onSuccess) { onSuccess(result); }
+                },
+                error: function(err) {
+                    console.log(err);
+                    showErrorToast((err.responseJSON && err.responseJSON.error) || `Terjadi kesalahan (HTTP ${err.status}).`);
+                },
+                complete: function() {
+                    shopActionRunning = false;
+                    shopTargetPickerFor = null;
+                    shopRenderKey = null;
+                    fetchState(true);
+                }
+            });
+        }
+
+        function showShopToast(title) {
+            Swal.fire({
+                toast: true,
+                position: 'top',
+                icon: 'success',
+                titleText: title,
+                timer: 3000,
+                timerProgressBar: true,
+                showConfirmButton: false,
+            });
+        }
+
+        $("#shopCatalog").on('click', '.shop-buy-button', function() {
+            const key = $(this).attr('data-item');
+            shopRequest(shopBuyUrl, { item: key, expectedPrice: $(this).attr('data-price') }, function(result) {
+                showShopToast(`${result.itemName} dibeli (-${result.price} poin)`);
+            });
+        });
+
+        $("#itemsList")
+            .on('click', '.shop-pick-target', function() {
+                shopTargetPickerFor = $(this).attr('data-item');
+                renderShop();
+            })
+            .on('click', '.shop-target-cancel', function() {
+                shopTargetPickerFor = null;
+                renderShop();
+            })
+            .on('click', '.shop-use-button', function() {
+                const data = { item: $(this).attr('data-item') };
+                if ($(this).attr('data-target')) {
+                    data.target = $(this).attr('data-target');
+                }
+                shopRequest(shopUseUrl, data, function(result) {
+                    showShopToast(result.targetName ? `${result.itemName} dipakai ke ${result.targetName}` : `${result.itemName} dipakai`);
+                });
+            });
 
         updateControls();
         fetchState(true);

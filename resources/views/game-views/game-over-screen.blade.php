@@ -84,6 +84,23 @@
     @endfor
 </div>
 @endif
+@if ($shopEnabled)
+@php
+    // Siapa yang paling boros di Toko Item (rahasia selama game berjalan)
+    $spenders = collect($leaderBoard)->sortByDesc('spent')->values();
+@endphp
+<hr class="content-divider">
+<div class="summary-area px-3">
+    <h5 class="fw-bold text-center mb-2"><i class="bi bi-shop pe-1"></i>Total Belanja Toko</h5>
+    <div class="d-flex flex-row flex-wrap justify-content-center gap-2">
+        @foreach ($spenders as $player)
+            <span class="badge rounded-pill text-bg-light border border-dark-subtle fs-6 fw-normal">
+                <b>{{ $player['name'] }}</b>: {{ $player['spent'] ?? 0 }} poin
+            </span>
+        @endforeach
+    </div>
+</div>
+@endif
 @if (!empty($summary))
 <hr class="content-divider">
 {{-- Ringkasan per ronde: kalimat, siapa yang menebak apa, dan desc / gambar dari pack kalau ada --}}
@@ -160,9 +177,29 @@
                                             @case('skipped')
                                                 <i class="bi bi-wifi-off text-secondary"></i> Offline, giliran dilewati
                                                 @break
+                                            @case('item')
+                                                <i class="bi bi-backpack2-fill text-primary"></i> Pakai <b>{{ $event['itemName'] }}</b>{{ $event['target'] ? ' ke ' . $event['target'] : '' }}
+                                                @break
                                             @default
                                                 {{ $event['type'] }}
                                         @endswitch
+                                        {{-- Efek item pada tebakan ini (atau yang hangus karena waktu habis) --}}
+                                        @foreach ($event['modifiers'] as $modifier)
+                                            @php
+                                                $modifierLabel = match ($modifier['result']) {
+                                                    'double' => ['×2', 'text-bg-success'],
+                                                    'halved' => ['½', 'text-bg-danger'],
+                                                    'saved' => ['poin aman', 'text-bg-info'],
+                                                    'failed' => ['rusak! ×1', 'text-bg-dark'],
+                                                    'double_penalty' => ['pengurangan ×2', 'text-bg-danger'],
+                                                    default => ['hangus', 'text-bg-secondary'],
+                                                };
+                                            @endphp
+                                            <span class="badge {{ $modifierLabel[1] }} fw-normal">{{ $modifier['name'] }} {{ $modifierLabel[0] }}</span>
+                                        @endforeach
+                                        @if ($event['basePoints'] !== null && $event['basePoints'] !== $event['points'])
+                                            <span class="small text-muted">(awalnya {{ $event['basePoints'] > 0 ? '+' : '' }}{{ $event['basePoints'] }})</span>
+                                        @endif
                                     </td>
                                     <td class="text-end fw-bold {{ $event['points'] >= 0 ? 'text-success' : 'text-danger' }}">
                                         {{ $event['points'] > 0 ? '+' : '' }}{{ $event['points'] }}

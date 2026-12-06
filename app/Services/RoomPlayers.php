@@ -180,10 +180,12 @@ class RoomPlayers
         return $online;
     }
 
-    // Satu pemain, tanpa hash token, dengan URL avatar untuk browser ini
+    // Satu pemain, tanpa hash token, dengan URL avatar untuk browser ini.
+    // Isi tas Toko Item (items) dan total belanja (spent) rahasia, yang dikirim hanya jumlah itemnya (itemCount).
     public static function forBrowser(array $player, ?string $hostId): array
     {
-        unset($player['tokenHash'], $player['userId']);
+        $player['itemCount'] = ShopItems::heldCount($player);
+        unset($player['tokenHash'], $player['userId'], $player['items'], $player['spent']);
         $player['profilePicPath'] = asset(Emoji::path((string) ($player['profilePicID'] ?? '')) ?? '');
         $player['isHost'] = $hostId !== null && (string) ($player['id'] ?? '') === $hostId;
 
