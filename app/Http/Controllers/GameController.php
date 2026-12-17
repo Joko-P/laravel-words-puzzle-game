@@ -30,6 +30,7 @@ class GameController extends Controller
     private const TIMEOUT_BREAK_MS = 2500; // pemberitahuan waktu giliran habis
     private const END_BREAK_MS = 3000;     // host mengakhiri game, sebelum semua layar pindah ke hasil akhir
     private const STEAL_BREAK_MS = 6500;   // roda Steal berputar (sekitar 4 detik) lalu hasilnya
+    private const KW_BREAK_MS = 5500;      // roda "Double Point" (KW) berputar setelah tebakan benar, lalu hasilnya
     private const EVENTS_KEPT = 30;        // event terakhir yang disimpan di room (lihat addEvent)
 
     protected $mainService;
@@ -1768,6 +1769,18 @@ class GameController extends Controller
      * Ronde terakhir baru saja terjawab oleh $player: tandai selesai, buat ronde berikutnya (atau akhiri game),
      * lalu mulai jeda ROUND_BREAK_MS dengan popup kalimat yang benar di semua layar.
      */
+    // Efek "Double Point" (KW) yang memutar roda di tebakan ini (ada 'slice'-nya), atau null
+    private function kwSpin(array $modifiers): ?array
+    {
+        foreach ($modifiers as $modifier) {
+            if (($modifier['item'] ?? null) === 'double_point_kw' && isset($modifier['slice'])) {
+                return $modifier;
+            }
+        }
+
+        return null;
+    }
+
     private function finishRound(array &$room, array $player, string $how, string $value, int $points, array $modifiers = []): void
     {
         $round = end($room['roundsData']);
@@ -1779,7 +1792,11 @@ class GameController extends Controller
         $gameOver = !empty($room['endTime']);
         $next = $gameOver ? null : $this->currentTurnPlayer($room);
 
-        $this->startBreak($room, 'round_end', self::ROUND_BREAK_MS, [
+        // Kalau tebakan terakhirnya memutar roda "Double Point" (KW), popupnya memutar roda dulu, jadi jedanya lebih lama
+        $spin = $this->kwSpin($modifiers);
+
+        $this->startBreak($room, 'round_end', self::ROUND_BREAK_MS + ($spin ? self::KW_BREAK_MS : 0), [
+            'kwSpin' => $spin ? ['slice' => $spin['slice'], 'sliceLabel' => $spin['sliceLabel'] ?? ''] : null,
             'playerId' => $player['id'],
             'playerName' => $player['name'],
             'how' => $how, // letter | sentence
@@ -1914,14 +1931,30 @@ class GameController extends Controller
             }
 
             $this->passTurn($room);
-            $this->addEvent($room, 'letter', [
+            $eventData = [
                 'playerId' => $currentPlayer['id'],
                 'playerName' => $currentPlayer['name'],
                 'value' => $letter,
                 'correct' => $occurrences > 0,
                 'points' => $score,
                 'modifiers' => $result['modifiers'],
-            ]);
+            ];
+
+            // Roda "Double Point" (KW) diputar: semua layar menontonnya di jeda kw_spin, menggantikan event huruf biasa
+            if ($spin = $this->kwSpin($result['modifiers'])) {
+                $next = $this->currentTurnPlayer($room);
+                $this->startBreak($room, 'kw_spin', self::KW_BREAK_MS, $eventData + [
+                    'basePoints' => $result['base'],
+                    'slice' => $spin['slice'],
+                    'sliceLabel' => $spin['sliceLabel'] ?? '',
+                    'nextPlayerId' => $next['id'] ?? null,
+                    'nextPlayerName' => $next['name'] ?? null,
+                ]);
+
+                return response()->json(['state' => 'kw_spin', 'points' => $score, 'modifiers' => $result['modifiers']], 200);
+            }
+
+            $this->addEvent($room, 'letter', $eventData);
 
             return response()->json(['state' => 'next_turn', 'points' => $score, 'modifiers' => $result['modifiers']], 200);
         });

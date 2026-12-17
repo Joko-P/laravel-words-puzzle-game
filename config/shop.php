@@ -168,4 +168,17 @@ return [
         ['label' => '50%', 'percent' => 50, 'weight' => 1],
     ],
 
+    /*
+     * Roda "Double Point" (KW), diputar saat tebakan benar dengan item itu aktif. Urut searah jarum jam mulai dari atas.
+     * Tiap bagian: label (teks di roda), factor (pengali poin tebakan), weight (peluang dan besar bagiannya).
+     * Tebakan salah dengan item ini tidak memutar roda: pengurangannya selalu 2x.
+     */
+    'kw_wheel' => [
+        ['label' => '×2', 'factor' => 2, 'weight' => 1],
+        ['label' => '×1', 'factor' => 1, 'weight' => 1],
+        ['label' => '×2', 'factor' => 2, 'weight' => 1],
+        ['label' => '×1', 'factor' => 1, 'weight' => 1],
+        ['label' => '×½', 'factor' => 0.5, 'weight' => 1],
+    ],
+
 ];

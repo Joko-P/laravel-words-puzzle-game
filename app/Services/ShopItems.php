@@ -169,15 +169,7 @@ class ShopItems
     public static function spinStealWheel(int $targetScore): array
     {
         $slices = self::stealWheel();
-        $roll = random_int(1, array_sum(array_column($slices, 'weight')));
-        $index = 0;
-        foreach ($slices as $i => $slice) {
-            $roll -= $slice['weight'];
-            if ($roll <= 0) {
-                $index = $i;
-                break;
-            }
-        }
+        $index = self::pickWeighted($slices);
 
         $slice = $slices[$index];
         $amount = $slice['percent'] !== null
@@ -185,6 +177,53 @@ class ShopItems
             : (int) $slice['points'];
 
         return ['slice' => $index, 'label' => $slice['label'], 'amount' => $amount];
+    }
+
+    /**
+     * Bagian-bagian roda "Double Point" (KW) yang valid, urut seperti di config:
+     * [['label', 'factor' => float, 'weight' => int], ...]
+     */
+    public static function kwWheel(): array
+    {
+        $slices = [];
+        foreach ((array) config('shop.kw_wheel', []) as $slice) {
+            if (!is_array($slice) || (int) ($slice['weight'] ?? 0) <= 0 || (float) ($slice['factor'] ?? 0) <= 0) {
+                continue;
+            }
+            $slices[] = [
+                'label' => (string) ($slice['label'] ?? ''),
+                'factor' => (float) $slice['factor'],
+                'weight' => (int) $slice['weight'],
+            ];
+        }
+
+        return $slices ?: [
+            ['label' => '×2', 'factor' => 2.0, 'weight' => 1],
+            ['label' => '×1', 'factor' => 1.0, 'weight' => 1],
+        ];
+    }
+
+    // Putar roda "Double Point" (KW) di server: ['slice' => index, 'label' => ..., 'factor' => pengali poin]
+    public static function spinKwWheel(): array
+    {
+        $slices = self::kwWheel();
+        $index = self::pickWeighted($slices);
+
+        return ['slice' => $index, 'label' => $slices[$index]['label'], 'factor' => $slices[$index]['factor']];
+    }
+
+    // Index bagian roda yang terpilih, dengan peluang sesuai weight masing-masing
+    private static function pickWeighted(array $slices): int
+    {
+        $roll = random_int(1, array_sum(array_column($slices, 'weight')));
+        foreach ($slices as $i => $slice) {
+            $roll -= $slice['weight'];
+            if ($roll <= 0) {
+                return $i;
+            }
+        }
+
+        return 0;
     }
 
     /**
@@ -217,6 +256,7 @@ class ShopItems
             'reveal' => self::revealSettings(),
             // Hanya untuk menggambar roda; hasil putaran selalu dari server
             'stealWheel' => array_map(fn ($slice) => ['label' => $slice['label'], 'weight' => $slice['weight']], self::stealWheel()),
+            'kwWheel' => array_map(fn ($slice) => ['label' => $slice['label'], 'weight' => $slice['weight'], 'factor' => $slice['factor']], self::kwWheel()),
         ];
     }
 }

@@ -27,7 +27,7 @@ class ItemEffects
     public const RESULT_DOUBLE = 'double';                 // poin x2
     public const RESULT_HALVED = 'halved';                 // poin x0.5
     public const RESULT_SAVED = 'saved';                   // pengurangan poin dibatalkan (Safety Net)
-    public const RESULT_FAILED = 'failed';                 // Double Point KW tidak jalan (poin x1)
+    public const RESULT_FAILED = 'failed';                 // roda Double Point KW berhenti di x1
     public const RESULT_DOUBLE_PENALTY = 'double_penalty'; // Double Point KW saat salah: pengurangan x2
     public const RESULT_NONE = 'none';                     // hangus tanpa pengaruh
 
@@ -153,18 +153,24 @@ class ItemEffects
                 if (!$correct) {
                     $factor *= 2;
                     $result = self::RESULT_DOUBLE_PENALTY;
-                } elseif (random_int(0, 1) === 1) {
-                    $factor *= 2;
-                    $result = self::RESULT_DOUBLE;
                 } else {
-                    $result = self::RESULT_FAILED;
+                    // Tebakan benar: roda KW (config shop.kw_wheel) menentukan pengalinya. Semua layar melihat
+                    // rodanya berputar ke bagian ini (jeda kw_spin, atau di popup ronde selesai).
+                    $spin = ShopItems::spinKwWheel();
+                    $factor *= $spin['factor'];
+                    $result = $spin['factor'] > 1 ? self::RESULT_DOUBLE
+                        : ($spin['factor'] < 1 ? self::RESULT_HALVED : self::RESULT_FAILED);
+                    $modifiers[] = ['item' => $buff, 'result' => $result, 'slice' => $spin['slice'], 'sliceLabel' => $spin['label'], 'factor' => $spin['factor']];
+                    $buff = null; // sudah dicatat di atas
                 }
             } elseif ($buff === 'safety_net' && !$correct) {
                 $factor = 0.0;
                 $result = self::RESULT_SAVED;
             }
 
-            $modifiers[] = ['item' => $buff, 'result' => $result];
+            if ($buff !== null) {
+                $modifiers[] = ['item' => $buff, 'result' => $result];
+            }
         }
 
         if ($effects['half'] !== null) {

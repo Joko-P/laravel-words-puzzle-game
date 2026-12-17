@@ -137,14 +137,14 @@
         color: var(--bs-white);
     }
 
-    /* Roda Steal di popup jeda (lihat stealContent di JS). Penunjuk di atas, roda berputar searah jarum jam. */
-    .steal-wheel-wrap{
+    /* Roda di popup jeda (Steal, "Double Point" KW; lihat spinWheel di JS). Penunjuk di atas, roda berputar searah jarum jam. */
+    .spin-wheel-wrap{
         position: relative;
         width: 13rem;
         height: 13rem;
         margin: 0.5rem auto;
     }
-    .steal-wheel{
+    .spin-wheel{
         position: absolute;
         inset: 0;
         border-radius: 50%;
@@ -152,7 +152,7 @@
         transform: rotate(0deg);
         will-change: transform;
     }
-    .steal-wheel-label{
+    .spin-wheel-label{
         position: absolute;
         left: 50%;
         top: 50%;
@@ -163,7 +163,10 @@
         color: var(--bs-white);
         text-shadow: 0 0 0.2rem rgba(0, 0, 0, 0.8);
     }
-    .steal-wheel-pointer{
+    .spin-wheel-label-lg{
+        font-size: 1.3rem;
+    }
+    .spin-wheel-pointer{
         position: absolute;
         left: 50%;
         top: -0.6rem;
@@ -730,19 +733,37 @@
 
             if (br.type === 'round_end') {
                 body.append(line('my-2 fw-bold fs-4').text(`"${br.answer}"`));
-                body.append(line().append('Ditebak oleh ', $("<b>").text(who(br.playerId, br.playerName)), ` (${br.points >= 0 ? '+' : ''}${br.points} poin)`));
+                // Detail ronde (poin, giliran berikutnya). Kalau roda "Double Point" (KW) diputar, baru muncul setelah rodanya berhenti
+                const details = $("<div>").addClass("d-flex flex-column align-items-center");
+                details.append(line().append('Ditebak oleh ', $("<b>").text(who(br.playerId, br.playerName)), ` (${br.points >= 0 ? '+' : ''}${br.points} poin)`));
                 if (br.modifiers && br.modifiers.length) {
-                    body.append(line('small fw-semibold text-primary').text(modifiersText(br.modifiers)));
+                    details.append(line('small fw-semibold text-primary').text(modifiersText(br.modifiers)));
                 }
                 if (br.lastRound) {
-                    body.append(line('mt-2 fw-bold').text('Itu ronde terakhir! Menuju hasil akhir...'));
+                    details.append(line('mt-2 fw-bold').text('Itu ronde terakhir! Menuju hasil akhir...'));
                 } else {
                     if (br.orderShuffled) {
-                        body.append(line('mt-2 fw-bold text-primary').text('Urutan pemain diacak!'));
+                        details.append(line('mt-2 fw-bold text-primary').text('Urutan pemain diacak!'));
                     }
-                    body.append(nextLine());
+                    details.append(nextLine());
                 }
-                return { icon: 'success', title: 'Kalimat Berhasil Ditebak!', body: body };
+
+                const content = { icon: 'success', title: 'Kalimat Berhasil Ditebak!', body: body };
+                if (br.kwSpin) {
+                    body.append(line('small').append($("<b>").text(capitalize(who(br.playerId, br.playerName))), ' memakai ', $("<b>").text(itemName('double_point_kw')), '...'));
+                    // Sisa jeda setelah roda berhenti cukup untuk membaca detail rondenya
+                    const spin = spinWheel(kwWheelSlices(), kwSliceColor, br.kwSpin.slice, Math.min(4000, br.remainingMs - 5500), true);
+                    body.append(spin.element);
+                    details.addClass('invisible');
+                    content.backdrop = SPIN_BACKDROP;
+                    content.onOpen = () => spin.start(() => details.removeClass('invisible'));
+                }
+                body.append(details);
+                return content;
+            }
+
+            if (br.type === 'kw_spin') {
+                return kwSpinContent(br, body, line, nextLine);
             }
 
             if (br.type === 'steal') {
@@ -772,38 +793,120 @@
             return { icon: 'info', title: `Ronde ${br.roundNumber || 1} dimulai!`, body: body };
         }
 
-        /*
-         * Popup Steal: roda (bagian-bagiannya dari config/shop.php, besar sesuai weight) berputar sampai bagian yang
-         * dipilih server ada di bawah penunjuk, lalu hasilnya muncul. Layar yang membuka popup terlambat memutar lebih
-         * cepat, supaya hasilnya tetap terlihat sebelum jeda selesai.
-         */
-        function stealContent(br, body, line, nextLine) {
-            const slices = shopCatalog.stealWheel || [];
-            const total = slices.reduce((sum, slice) => sum + slice.weight, 0) || 1;
-            const colors = ['#0d6efd', '#198754', '#fd7e14', '#6f42c1', '#d63384', '#20c997', '#dc3545', '#0dcaf0'];
-            const thief = who(br.playerId, br.playerName);
-            const target = who(br.targetId, br.targetName);
+        // Latar popup roda: hampir gelap total, supaya skor baru di papan tidak membocorkan hasil roda sebelum berhenti.
+        // Sengaja tanpa blur (filter / backdrop-filter): di layar HP popup-nya ikut jadi tembus pandang.
+        const SPIN_BACKDROP = 'rgba(33, 37, 41, 0.95)';
 
-            // Warna tiap bagian (bagian 0 poin selalu abu-abu gelap) dan sudutnya, mulai dari atas searah jarum jam
+        /*
+         * Roda untuk popup jeda: bagian-bagiannya (besar sesuai weight, mulai dari atas searah jarum jam) dan warnanya
+         * dari colorFor(slice, index). start(onDone) memutar roda selama spinMs sampai bagian chosen (pilihan server)
+         * ada di bawah penunjuk, lalu memanggil onDone. Layar yang membuka popup terlambat dapat spinMs lebih kecil,
+         * jadi rodanya berputar lebih cepat dan hasilnya tetap terlihat sebelum jeda selesai.
+         */
+        function spinWheel(slices, colorFor, chosen, spinMs, bigLabels) {
+            const total = slices.reduce((sum, slice) => sum + slice.weight, 0) || 1;
             let angle = 0;
-            let colorIndex = 0;
             const stops = [];
-            const wheel = $("<div>").addClass("steal-wheel");
-            const centers = slices.map(slice => {
+            const wheel = $("<div>").addClass("spin-wheel");
+            const parts = slices.map((slice, index) => {
                 const size = slice.weight / total * 360;
-                const isZero = slice.label === '0';
-                const color = isZero ? '#343a40' : colors[colorIndex++ % colors.length];
-                stops.push(`${color} ${angle}deg ${angle + size}deg`);
+                stops.push(`${colorFor(slice, index)} ${angle}deg ${angle + size}deg`);
                 const center = angle + size / 2;
-                // Teks searah jari-jari roda, supaya muat di bagian yang sempit
-                wheel.append($("<span>").addClass("steal-wheel-label").css('transform', `translate(-50%, -50%) rotate(${center}deg) translateY(-4.4rem) rotate(90deg)`).text(slice.label));
+                // Teks searah jari-jari roda supaya muat di bagian yang sempit, atau tegak menghadap keluar (bigLabels) untuk roda dengan sedikit bagian lebar
+                const transform = bigLabels
+                    ? `translate(-50%, -50%) rotate(${center}deg) translateY(-4.2rem)`
+                    : `translate(-50%, -50%) rotate(${center}deg) translateY(-4.4rem) rotate(90deg)`;
+                wheel.append($("<span>").addClass("spin-wheel-label").toggleClass("spin-wheel-label-lg", !!bigLabels).css("transform", transform).text(slice.label));
                 angle += size;
                 return { center, size };
             });
             wheel.css('background', `conic-gradient(${stops.join(', ')})`);
 
+            const part = parts[chosen] || { center: 0, size: 0 };
+            // Berhenti sedikit acak di dalam bagian yang dipilih, setelah beberapa putaran penuh
+            const jitter = (Math.random() - 0.5) * part.size * 0.6;
+            const finalRotation = 360 * 5 - part.center - jitter;
+            const duration = Math.max(0, spinMs);
+
+            return {
+                element: $("<div>").addClass("spin-wheel-wrap").append($("<div>").addClass("spin-wheel-pointer"), wheel),
+                start: (onDone) => {
+                    if (duration < 300) {
+                        wheel.css('transform', `rotate(${finalRotation}deg)`);
+                        onDone();
+                        return;
+                    }
+                    wheel.css('transition', `transform ${duration}ms cubic-bezier(0.15, 0.6, 0.2, 1)`);
+                    requestAnimationFrame(() => requestAnimationFrame(() => wheel.css('transform', `rotate(${finalRotation}deg)`)));
+                    setTimeout(onDone, duration);
+                },
+            };
+        }
+
+        // Bagian roda "Double Point" (KW) dari config/shop.php kw_wheel
+        function kwWheelSlices() {
+            return shopCatalog.kwWheel || [];
+        }
+
+        // x2 hijau, x1 abu-abu, kurang dari x1 merah
+        function kwSliceColor(slice) {
+            return slice.factor > 1 ? '#198754' : (slice.factor < 1 ? '#dc3545' : '#6c757d');
+        }
+
+        /*
+         * Popup "Double Point" (KW): tebakan huruf benar dengan item itu, roda menentukan pengali poinnya (pilihan
+         * server), lalu hasil dan giliran berikutnya muncul.
+         */
+        function kwSpinContent(br, body, line, nextLine) {
+            const guesser = capitalize(who(br.playerId, br.playerName));
+            const slice = kwWheelSlices()[br.slice] || { label: br.sliceLabel, factor: 1 };
+
+            body.append(line('mb-2').append($("<b>").text(guesser), ' menebak huruf ', $("<b>").text(br.value), ' dengan ', $("<b>").text(itemName('double_point_kw')), '...'));
+            const spin = spinWheel(kwWheelSlices(), kwSliceColor, br.slice, Math.min(3500, br.remainingMs - 2000), true);
+            body.append(spin.element);
+
+            const result = $("<div>").addClass("d-flex flex-column align-items-center invisible");
+            const points = `${br.points > 0 ? '+' : ''}${br.points} poin`;
+            if (slice.factor > 1) {
+                result.append(line('mt-2 fw-bold fs-5 text-success').text(`${slice.label}! ${guesser} dapat ${points}!`));
+            } else if (slice.factor < 1) {
+                result.append(line('mt-2 fw-bold fs-5 text-danger').text(`${slice.label}! ${guesser} cuma dapat ${points}...`));
+            } else {
+                result.append(line('mt-2 fw-bold fs-5 text-secondary').text(`${slice.label}... ${guesser} cuma dapat ${points}.`));
+            }
+            // Efek lain di tebakan yang sama (misal Half Point dari pemain lain)
+            const others = (br.modifiers || []).filter(modifier => modifier.item !== 'double_point_kw');
+            if (others.length) {
+                result.append(line('small fw-semibold text-primary').text(modifiersText(others)));
+            }
+            result.append(nextLine());
+            body.append(result);
+
+            return {
+                icon: undefined,
+                title: itemName('double_point_kw'),
+                body: body,
+                backdrop: SPIN_BACKDROP,
+                onOpen: () => spin.start(() => result.removeClass('invisible')),
+            };
+        }
+
+        /*
+         * Popup Steal: roda (bagian-bagiannya dari config/shop.php steal_wheel) berputar ke bagian yang dipilih server,
+         * lalu hasilnya muncul.
+         */
+        function stealContent(br, body, line, nextLine) {
+            const colors = ['#0d6efd', '#198754', '#fd7e14', '#6f42c1', '#d63384', '#20c997', '#dc3545', '#0dcaf0'];
+            const thief = who(br.playerId, br.playerName);
+            const target = who(br.targetId, br.targetName);
+
+            // Bagian 0 poin selalu abu-abu gelap, sisanya bergantian warna
+            let colorIndex = 0;
+            const colorFor = (slice) => slice.label === '0' ? '#343a40' : colors[colorIndex++ % colors.length];
+            const spin = spinWheel(shopCatalog.stealWheel || [], colorFor, br.slice, Math.min(4000, br.remainingMs - 2200));
+
             body.append(line('mb-2').append($("<b>").text(capitalize(thief)), ' memutar roda untuk mencuri dari ', $("<b>").text(target), '...'));
-            body.append($("<div>").addClass("steal-wheel-wrap").append($("<div>").addClass("steal-wheel-pointer"), wheel));
+            body.append(spin.element);
 
             const result = $("<div>").addClass("d-flex flex-column align-items-center invisible");
             if (br.amount > 0) {
@@ -821,29 +924,12 @@
             result.append(nextLine());
             body.append(result);
 
-            const chosen = centers[br.slice] || { center: 0, size: 0 };
-            // Berhenti sedikit acak di dalam bagian yang dipilih, setelah beberapa putaran penuh
-            const jitter = (Math.random() - 0.5) * chosen.size * 0.6;
-            const finalRotation = 360 * 5 - chosen.center - jitter;
-            const spinMs = Math.max(0, Math.min(4000, br.remainingMs - 2200));
-
             return {
                 icon: undefined,
                 title: 'Steal!',
                 body: body,
-                // Latar hampir gelap total, supaya skor baru di papan tidak membocorkan hasil roda sebelum berhenti.
-                // Sengaja tanpa blur (filter / backdrop-filter): di layar HP popup-nya ikut jadi tembus pandang.
-                backdrop: 'rgba(33, 37, 41, 0.95)',
-                onOpen: () => {
-                    if (spinMs < 300) {
-                        wheel.css('transform', `rotate(${finalRotation}deg)`);
-                        result.removeClass('invisible');
-                        return;
-                    }
-                    wheel.css('transition', `transform ${spinMs}ms cubic-bezier(0.15, 0.6, 0.2, 1)`);
-                    requestAnimationFrame(() => requestAnimationFrame(() => wheel.css('transform', `rotate(${finalRotation}deg)`)));
-                    setTimeout(() => result.removeClass('invisible'), spinMs);
-                },
+                backdrop: SPIN_BACKDROP,
+                onOpen: () => spin.start(() => result.removeClass('invisible')),
             };
         }
 
