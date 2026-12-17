@@ -38,7 +38,7 @@
                 </div>
                 <h6 class="fw-bold mb-2">Item Kamu</h6>
                 <div class="d-flex flex-column gap-2" id="itemsList"></div>
-                <p class="small text-muted m-0 d-none" id="itemsEmpty">Belum punya item. Beli di <b>Toko</b> saat bukan giliranmu.</p>
+                <p class="small text-muted m-0 d-none" id="itemsEmpty">Belum punya item. Beli di <b>Toko</b><span id="itemsEmptyWhen" class="d-none"> saat bukan giliranmu</span>.</p>
             </div>
         </div>
     </div>

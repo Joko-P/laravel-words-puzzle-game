@@ -345,7 +345,7 @@
                             </li>
                             <li>
                                 <b>Toko</b> (kalau diaktifkan host di "Pengaturan Lainnya"): buka tab <b>Toko</b> di sisi kanan layar game.<br>
-                                Item dibeli dengan <b>poin</b>, dan hanya bisa dibeli <b>saat bukan giliranmu</b>. Jumlah item yang boleh dipegang dibatasi host.<br>
+                                Item dibeli dengan <b>poin</b>, kapan saja, kecuali kalau host mematikan "Belanja saat giliran sendiri" (maka hanya <b>saat bukan giliranmu</b>). Jumlah item yang boleh dipegang dibatasi host.<br>
                                 Item di tab <b>Item</b> bisa dipakai kapan saja. Kalau dipakai saat giliranmu, efeknya langsung berlaku di giliran itu; selain itu di giliranmu berikutnya.
                                 Efeknya hangus setelah giliran itu selesai (menebak atau waktu habis), tapi tetap menunggu kalau gilirannya dilewati.<br>
                                 Hanya 1 item penambah poin (Safety Net / Double Point) yang bisa aktif sekaligus, dan setiap pemain hanya bisa terkena 1 Half Point sekaligus.

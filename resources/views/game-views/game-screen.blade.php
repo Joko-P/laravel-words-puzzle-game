@@ -1501,7 +1501,7 @@
         function renderShopCatalog(score, held, maxItems) {
             let notice = '';
             if (!shopState.can_buy) {
-                notice = isMyTurn ? 'Sedang giliranmu. Belanja hanya bisa saat bukan giliranmu.' : 'Toko sedang tidak bisa dipakai.';
+                notice = isMyTurn && !shopState.buy_own_turn ? 'Sedang giliranmu. Belanja hanya bisa saat bukan giliranmu.' : 'Toko sedang tidak bisa dipakai.';
             } else if (held >= maxItems) {
                 notice = `Tasmu penuh (${maxItems} item). Pakai item dulu sebelum membeli lagi.`;
             }
@@ -1568,6 +1568,8 @@
             const list = $("#itemsList").empty();
             const owned = Object.entries(shopState.my_items || {}).filter(([key, count]) => count > 0 && shopItemsByKey[key]);
             $("#itemsEmpty").toggleClass('d-none', owned.length > 0);
+            // Host bisa mematikan "Belanja saat giliran sendiri"
+            $("#itemsEmptyWhen").toggleClass('d-none', !!shopState.buy_own_turn);
 
             owned.forEach(([key, count]) => {
                 const item = shopItemsByKey[key];

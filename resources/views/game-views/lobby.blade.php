@@ -14,6 +14,93 @@
         height: auto;
     }
 
+    /* Modal "Pengaturan Lainnya": judul bagian, lalu satu pengaturan per baris (label kiri, nilai kanan) */
+    .options-section + .options-section {
+        margin-top: 1.5rem;
+    }
+    .options-section-title {
+        margin: 0 0 0.35rem;
+        padding: 0.45rem 0.75rem;
+        font-size: 0.85rem;
+        font-weight: 700;
+        letter-spacing: 0.06em;
+        text-transform: uppercase;
+        color: var(--bs-white);
+        background-color: var(--bs-dark);
+        border-radius: 0.25rem;
+    }
+    .option-row {
+        display: flex;
+        align-items: stretch;
+        gap: 0.75rem;
+        margin-top: 0.35rem;
+        transition: opacity 0.15s;
+    }
+    .option-label {
+        flex: 0 0 50%;
+        padding: 0.5rem 0.75rem;
+        background-color: var(--bs-tertiary-bg);
+        border: 1px solid var(--bs-border-color);
+        border-radius: 0.25rem;
+    }
+    .option-label label {
+        font-weight: 600;
+    }
+    .option-help {
+        font-size: 0.8rem;
+        color: var(--bs-secondary-color);
+    }
+    .option-control {
+        flex: 1 1 auto;
+        min-width: 0;
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 0.5rem;
+    }
+    .option-control .form-range {
+        flex: 1 1 8rem;
+        min-width: 6rem;
+    }
+    /* Sub-pengaturan menjorok, kolom nilainya tetap sejajar dengan baris lain */
+    .option-row-sub .option-label {
+        flex-basis: calc(50% - 1.5rem);
+        margin-left: 1.5rem;
+    }
+    .option-row-disabled {
+        opacity: 0.45;
+    }
+    .option-check {
+        width: 1.5rem;
+        height: 1.5rem;
+        flex-shrink: 0;
+    }
+    .option-number {
+        width: 5rem;
+        flex-shrink: 0;
+    }
+    .option-select {
+        width: auto;
+        min-width: 8rem;
+    }
+    /* HP: label di atas, nilainya di bawah */
+    @media (max-width: 575.98px) {
+        .option-row {
+            flex-direction: column;
+            gap: 0.35rem;
+        }
+        .option-label,
+        .option-row-sub .option-label {
+            flex-basis: auto;
+        }
+        .option-control {
+            padding: 0 0.25rem 0.25rem;
+        }
+        .option-row-sub .option-control {
+            padding-left: 1.75rem;
+        }
+    }
+
     /* Ikon pack: gambar, atau huruf pertama nama pack seperti foto profil default akun Google */
     .pack-icon {
         width: 2.75rem;
@@ -137,6 +224,9 @@
                 $initialShuffle = $hasOld ? (bool) old('acakUrutan') : $lobbySettings['shuffleEachRound'];
                 $initialShop = $hasOld ? (bool) old('tokoItem', true) : $lobbySettings['shopEnabled'];
                 $initialMaxItems = (int) ($hasOld ? old('maksItem', $lobbySettings['maxItems']) : $lobbySettings['maxItems']);
+                $initialBuyOwnTurn = $hasOld ? (bool) old('beliSaatGiliran', true) : $lobbySettings['shopBuyOwnTurn'];
+                $timerMax = 300;
+                $initialTimer = min($timerMax, max(0, (int) $initialTimer));
             @endphp
             <div class="h-100 border border-dark rounded-2 bg-white p-3 d-flex flex-column">
                 {{-- Pack yang dipilih host, terlihat oleh semua pemain (diperbarui lewat polling) --}}
@@ -166,49 +256,24 @@
                             <div class="col-12 pt-1">
                                 <p class="m-0 small text-muted" id="roundsHint"></p>
                                 <p class="m-0 small text-muted" id="startGameHint"></p>
-                                <button class="btn btn-link btn-sm p-0 text-dark text-decoration-none small" type="button" data-bs-toggle="collapse" data-bs-target="#pengaturanLainnya" aria-expanded="false" aria-controls="pengaturanLainnya">
-                                    <i class="bi bi-gear-fill pe-1"></i>Pengaturan Lainnya <i class="bi bi-chevron-down small"></i>
-                                </button>
-                                <div class="collapse" id="pengaturanLainnya">
-                                    <div class="row row-cols-1 row-cols-sm-2 row-cols-lg-3 m-0 p-0 gy-1 gx-3">
-                                        <div class="col">
-                                            <div class="input-group input-group-sm mt-1">
-                                                <span class="input-group-text border-dark-subtle" title="Timer"><i class="bi bi-stopwatch small"></i></span>
-                                                <input type="number" step="1" min="0" max="600" value="{{ $initialTimer }}" class="form-control border-dark-subtle" id="batasWaktuInput" name="batasWaktu" inputmode="numeric" title="0 = Tanpa Timer. Recommended Minimum : 30">
-                                                <span class="input-group-text border-dark-subtle">Detik</span>
-                                            </div>
-                                        </div>
-                                        <div class="col d-flex align-items-center">
-                                            {{-- value="1", karena aturan validasi "boolean" tidak menerima nilai bawaan checkbox ("on") --}}
-                                            <div class="form-check mt-1 mb-0 small">
-                                                <input class="form-check-input border-dark-subtle" type="checkbox" name="acakUrutan" value="1" id="acakUrutanInput" @checked($initialShuffle)>
-                                                <label class="form-check-label" for="acakUrutanInput" title="Urutan giliran pemain diacak ulang setiap ronde baru">Acak Urutan Tiap Ronde</label>
-                                            </div>
-                                        </div>
-                                        <div class="col d-flex align-items-center gap-2">
-                                            {{-- Hidden "0" dulu, supaya checkbox yang tidak dicentang tetap terkirim (bawaannya aktif) --}}
-                                            <input type="hidden" name="tokoItem" value="0">
-                                            <div class="form-check mt-1 mb-0 small text-nowrap">
-                                                <input class="form-check-input border-dark-subtle" type="checkbox" name="tokoItem" value="1" id="tokoItemInput" @checked($initialShop)>
-                                                <label class="form-check-label" for="tokoItemInput" title="Pemain bisa membeli item dengan poin saat bukan gilirannya">Toko</label>
-                                            </div>
-                                            <div class="input-group input-group-sm mt-1" style="max-width: 9rem;" title="Jumlah item yang boleh dipegang sekaligus">
-                                                <span class="input-group-text border-dark-subtle">Maks</span>
-                                                <select class="form-select border-dark-subtle" name="maksItem" id="maksItemInput">
-                                                    @foreach ($maxItemsOptions as $option)
-                                                        <option value="{{ $option }}" @selected($initialMaxItems === $option)>{{ $option }} item</option>
-                                                    @endforeach
-                                                </select>
-                                            </div>
-                                        </div>
-                                    </div>
+                                {{-- Input pengaturannya ada di modal "Pengaturan Lainnya" (di luar form ini, terhubung lewat atribut form="startGameForm") --}}
+                                <div class="d-flex flex-wrap align-items-center gap-1 mt-1 small">
+                                    <button class="btn btn-sm btn-outline-dark py-0 me-1" type="button" data-bs-toggle="modal" data-bs-target="#moreSettingsModal">
+                                        <i class="bi bi-gear-fill pe-1"></i>Pengaturan Lainnya
+                                    </button>
+                                    <div class="d-flex flex-wrap gap-1" id="lobbySettingsSummary"></div>
                                 </div>
                             </div>
                         </div>
                     </form>
                 @else
                     {{-- Hanya host yang memilih pack dan memulai game. Halaman ini pindah sendiri ke game screen saat game dimulai. --}}
-                    <div class="d-flex flex-wrap gap-1 mt-2 small" id="lobbySettingsSummary"></div>
+                    <div class="d-flex flex-wrap align-items-center gap-1 mt-2 small">
+                        <button class="btn btn-sm btn-outline-dark py-0 me-1" type="button" data-bs-toggle="modal" data-bs-target="#moreSettingsModal">
+                            <i class="bi bi-gear-fill pe-1"></i>Pengaturan Lainnya
+                        </button>
+                        <div class="d-flex flex-wrap gap-1" id="lobbySettingsSummary"></div>
+                    </div>
                     <div class="d-flex flex-row align-items-center justify-content-center gap-2 mt-3">
                         <div class="spinner-border spinner-border-sm text-dark" role="status" aria-hidden="true"></div>
                         <p class="m-0 fw-bold">Menunggu host memulai game...</p>
@@ -231,6 +296,107 @@
     <div class="row row-cols-1 row-cols-sm-2 row-cols-md-3 row-cols-lg-4 m-0 p-0 d-flex flex-row justify-content-start align-items-start overflow-y-auto" id="player-list-area" style="width: 90vw; max-width: 90vw; height: 16rem; max-height: 16rem;">
     </div>
 @endsection
+@push('modals')
+    {{--
+        Pengaturan Lainnya, tata letaknya seperti menu Options di game: judul bagian, lalu satu pengaturan per baris
+        (label di kiri, nilainya di kanan). Sub-pengaturan menjorok ke kanan dan redup selama pengaturan induknya mati.
+        Host: input terhubung ke form Start lewat atribut form. Pemain lain: semua input nonaktif dan diisi dari polling.
+    --}}
+    @php
+        // Atribut input: hanya host yang mengirim nilainya ke form Start
+        $optionAttrs = fn (string $name) => $isHost ? 'name="' . $name . '" form="startGameForm"' : 'disabled';
+    @endphp
+    <div class="modal fade" id="moreSettingsModal" tabindex="-1" aria-labelledby="moreSettingsModalLabel" aria-hidden="true">
+        <div class="modal-dialog modal-xl modal-dialog-centered modal-dialog-scrollable">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h1 class="modal-title fs-4 fw-bold" id="moreSettingsModalLabel"><i class="bi bi-gear-fill pe-2"></i>Pengaturan Lainnya</h1>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Tutup"></button>
+                </div>
+                <div class="modal-body">
+                    @unless ($isHost)
+                        <div class="alert alert-secondary small py-2 mb-3"><i class="bi bi-lock-fill pe-1"></i>Hanya host yang bisa mengubah pengaturan.</div>
+                    @endunless
+
+                    <section class="options-section">
+                        <h2 class="options-section-title">Giliran</h2>
+                        <div class="option-row">
+                            <div class="option-label">
+                                <label for="batasWaktuInput">Batas waktu giliran</label>
+                                <div class="option-help">0 = tanpa timer. Disarankan minimal 30 detik.</div>
+                            </div>
+                            <div class="option-control">
+                                <input type="range" class="form-range flex-grow-1" min="0" max="{{ $timerMax }}" step="1" value="{{ $initialTimer }}" id="batasWaktuRange" aria-label="Batas waktu giliran (geser)" @disabled(!$isHost)>
+                                {{-- Kotak angka + "detik" selalu satu baris; di layar sempit pindah bersama ke bawah slider --}}
+                                <span class="d-inline-flex align-items-center gap-2 text-nowrap">
+                                    <input type="number" step="1" min="0" max="{{ $timerMax }}" value="{{ $initialTimer }}" class="form-control form-control-sm border-dark-subtle text-end option-number" id="batasWaktuInput" inputmode="numeric" {!! $optionAttrs('batasWaktu') !!}>
+                                    <span class="small">detik</span>
+                                    <span class="small text-muted option-timer-off">Tanpa timer</span>
+                                </span>
+                            </div>
+                        </div>
+                        <div class="option-row">
+                            <div class="option-label">
+                                <label for="acakUrutanInput">Acak urutan tiap ronde</label>
+                                <div class="option-help">Urutan giliran pemain diacak ulang setiap ronde baru.</div>
+                            </div>
+                            <div class="option-control">
+                                {{-- value="1", karena aturan validasi "boolean" tidak menerima nilai bawaan checkbox ("on") --}}
+                                <input class="form-check-input option-check border-dark-subtle m-0" type="checkbox" value="1" id="acakUrutanInput" @checked($initialShuffle) {!! $optionAttrs('acakUrutan') !!}>
+                            </div>
+                        </div>
+                    </section>
+
+                    <section class="options-section">
+                        <h2 class="options-section-title">Toko</h2>
+                        <div class="option-row">
+                            <div class="option-label">
+                                <label for="tokoItemInput">Toko</label>
+                                <div class="option-help">Pemain bisa membeli item dengan poin selama game.</div>
+                            </div>
+                            <div class="option-control">
+                                {{-- Hidden "0" dulu, supaya checkbox yang tidak dicentang tetap terkirim (bawaannya aktif) --}}
+                                @if ($isHost)
+                                    <input type="hidden" name="tokoItem" value="0" form="startGameForm">
+                                @endif
+                                <input class="form-check-input option-check border-dark-subtle m-0" type="checkbox" value="1" id="tokoItemInput" @checked($initialShop) {!! $optionAttrs('tokoItem') !!}>
+                            </div>
+                        </div>
+                        <div class="option-row option-row-sub" data-parent-option="toko">
+                            <div class="option-label">
+                                <label for="maksItemInput">Maks item</label>
+                                <div class="option-help">Jumlah item yang boleh dipegang sekaligus.</div>
+                            </div>
+                            <div class="option-control">
+                                <select class="form-select form-select-sm border-dark-subtle option-select" id="maksItemInput" {!! $optionAttrs('maksItem') !!}>
+                                    @foreach ($maxItemsOptions as $option)
+                                        <option value="{{ $option }}" @selected($initialMaxItems === $option)>{{ $option }} item</option>
+                                    @endforeach
+                                </select>
+                            </div>
+                        </div>
+                        <div class="option-row option-row-sub" data-parent-option="toko">
+                            <div class="option-label">
+                                <label for="beliSaatGiliranInput">Belanja saat giliran sendiri</label>
+                                <div class="option-help">Kalau mati, pemain hanya bisa belanja saat bukan gilirannya.</div>
+                            </div>
+                            <div class="option-control">
+                                @if ($isHost)
+                                    <input type="hidden" name="beliSaatGiliran" value="0" form="startGameForm">
+                                @endif
+                                <input class="form-check-input option-check border-dark-subtle m-0" type="checkbox" value="1" id="beliSaatGiliranInput" @checked($initialBuyOwnTurn) {!! $optionAttrs('beliSaatGiliran') !!}>
+                            </div>
+                        </div>
+                    </section>
+                </div>
+                <div class="modal-footer">
+                    <span class="small text-muted me-auto">{{ $isHost ? 'Perubahan langsung tersimpan.' : 'Diperbarui otomatis saat host mengubahnya.' }}</span>
+                    <button type="button" class="btn btn-dark" data-bs-dismiss="modal">Selesai</button>
+                </div>
+            </div>
+        </div>
+    </div>
+@endpush
 @push('js')
 {{-- Pembuat QR code (qrcode-generator, MIT), dipakai untuk QR link undangan --}}
 <script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.min.js"></script>
@@ -258,6 +424,9 @@
         const shuffleInput = $("#acakUrutanInput");
         const shopInput = $("#tokoItemInput");
         const maxItemsInput = $("#maksItemInput");
+        const buyOwnTurnInput = $("#beliSaatGiliranInput");
+        const timerRange = $("#batasWaktuRange");
+        const timerMax = @json($timerMax);
 
         // Pilihan host (urut sesuai saat dipilih). Pack yang file-nya sudah tidak ada dibuang.
         let selectedPacks = isHost ? @json($initialPacks).filter(id => packsById[id]) : [];
@@ -371,10 +540,11 @@
             return {
                 packs: selectedPacks,
                 rounds: rounds >= 1 && rounds <= 16 ? rounds : '',
-                turnTimeLimit: timer >= 0 && timer <= 600 ? timer : 0,
+                turnTimeLimit: timer >= 0 && timer <= timerMax ? timer : 0,
                 shuffleEachRound: shuffleInput.is(':checked') ? 1 : 0,
                 shopEnabled: shopInput.is(':checked') ? 1 : 0,
                 maxItems: parseInt(maxItemsInput.val(), 10) || '',
+                shopBuyOwnTurn: buyOwnTurnInput.is(':checked') ? 1 : 0,
             };
         }
 
@@ -506,12 +676,32 @@
                 updateRoundsHint();
                 scheduleSave(700);
             });
-            timerInput.on('input', () => scheduleSave(700));
-            roundsInput.add(timerInput).add(shuffleInput).add(shopInput).add(maxItemsInput).on('change', () => scheduleSave(0));
-            // Maks item hanya berarti kalau toko aktif
-            const syncMaxItems = () => maxItemsInput.prop('disabled', !shopInput.is(':checked'));
-            shopInput.on('change', syncMaxItems);
-            syncMaxItems();
+            // Slider dan kotak angka timer saling mengikuti. Angka yang diketik dirapikan (0 sampai timerMax) saat selesai diketik.
+            timerRange.on('input', function() {
+                timerInput.val(this.value);
+                syncTimerOffText();
+                scheduleSave(700);
+            });
+            timerInput.on('input', function() {
+                const value = parseInt(this.value, 10);
+                if (value >= 0 && value <= timerMax) {
+                    timerRange.val(value);
+                    syncTimerOffText();
+                    scheduleSave(700);
+                }
+            }).on('change', function() {
+                const value = Math.min(timerMax, Math.max(0, parseInt(this.value, 10) || 0));
+                timerInput.val(value);
+                timerRange.val(value);
+                syncTimerOffText();
+            });
+            roundsInput.add(timerInput).add(timerRange).add(shuffleInput).add(shopInput).add(maxItemsInput).add(buyOwnTurnInput).on('change', () => scheduleSave(0));
+            shopInput.add(timerInput).add(timerRange).add(shuffleInput).add(maxItemsInput).add(buyOwnTurnInput).on('change', renderHostSummary);
+            // Sub-pengaturan toko hanya berarti kalau toko aktif
+            shopInput.on('change', syncShopSubOptions);
+            syncShopSubOptions();
+            syncTimerOffText();
+            renderHostSummary();
 
             $("#startGameForm").on('submit', function(e) {
                 if (!selectedPacks.length) {
@@ -527,22 +717,50 @@
                     });
                     return;
                 }
+                // Sub-pengaturan toko yang nonaktif tetap dikirim, supaya isinya kembali sama kalau Start gagal (server mengabaikannya kalau toko mati)
+                maxItemsInput.add(buyOwnTurnInput).prop('disabled', false);
                 const inputs = $("#selectedPackInputs").empty();
                 selectedPacks.forEach(id => inputs.append($("<input>").attr({ type: 'hidden', name: 'wordsList[]', value: id })));
             });
+        } else {
+            syncTimerOffText();
+            syncShopSubOptions();
         }
 
-        // Ringkasan pengaturan untuk pemain selain host
-        function renderSettingsSummary(settings) {
+        // Tampilan "Tanpa timer" di sebelah kotak angka timer (invisible, bukan d-none, supaya slider tidak ikut bergeser)
+        function syncTimerOffText() {
+            $(".option-timer-off").toggleClass('invisible', parseInt(timerInput.val(), 10) > 0);
+        }
+
+        // Sub-pengaturan toko redup (dan untuk host juga nonaktif) selama toko mati
+        function syncShopSubOptions() {
+            const shopOn = shopInput.is(':checked');
+            $('.option-row[data-parent-option="toko"]').toggleClass('option-row-disabled', !shopOn);
+            if (isHost) {
+                maxItemsInput.add(buyOwnTurnInput).prop('disabled', !shopOn);
+            }
+        }
+
+        // Ringkasan pengaturan host di bawah tombol "Pengaturan Lainnya" (jumlah ronde sudah terlihat di kotaknya sendiri)
+        function renderHostSummary() {
+            renderSettingsSummary(settingsPayload(), false);
+        }
+
+        // Ringkasan pengaturan sebagai badge (pemain lain: dengan jumlah ronde)
+        function renderSettingsSummary(settings, withRounds = true) {
             const area = $("#lobbySettingsSummary").empty();
             const badge = (icon, text) => $("<span>").addClass("badge text-bg-light border fw-normal")
                 .append($("<i>").addClass(`bi ${icon} pe-1`), text);
-            area.append(badge('bi-flag-fill', settings.rounds ? `${Math.min(settings.rounds, settings.availableWords || settings.rounds)} ronde` : 'Jumlah ronde belum diatur'));
+            if (withRounds) {
+                area.append(badge('bi-flag-fill', settings.rounds ? `${Math.min(settings.rounds, settings.availableWords || settings.rounds)} ronde` : 'Jumlah ronde belum diatur'));
+            }
             area.append(badge('bi-stopwatch', settings.turnTimeLimit > 0 ? `${settings.turnTimeLimit} detik per giliran` : 'Tanpa timer'));
             if (settings.shuffleEachRound) {
                 area.append(badge('bi-shuffle', 'Urutan diacak tiap ronde'));
             }
-            area.append(badge('bi-shop', settings.shopEnabled ? `Toko (maks ${settings.maxItems} item)` : 'Tanpa toko'));
+            area.append(badge('bi-shop', settings.shopEnabled
+                ? `Toko (maks ${settings.maxItems} item, ${settings.shopBuyOwnTurn ? 'boleh belanja saat giliran sendiri' : 'belanja hanya di luar giliran'})`
+                : 'Tanpa toko'));
         }
 
         // Dari polling (semua pemain) dan dari balasan simpan pengaturan (host)
@@ -558,6 +776,20 @@
             }
             renderSelectedPacks(settings.packs, settings.availableWords);
             renderSettingsSummary(settings);
+            fillSettingsModal(settings);
+        }
+
+        // Modal "Pengaturan Lainnya" pemain lain (semua input nonaktif) mengikuti pengaturan host
+        function fillSettingsModal(settings) {
+            const timer = Math.min(timerMax, Math.max(0, parseInt(settings.turnTimeLimit, 10) || 0));
+            timerInput.val(timer);
+            timerRange.val(timer);
+            shuffleInput.prop('checked', !!settings.shuffleEachRound);
+            shopInput.prop('checked', !!settings.shopEnabled);
+            maxItemsInput.val(String(settings.maxItems));
+            buyOwnTurnInput.prop('checked', !!settings.shopBuyOwnTurn);
+            syncTimerOffText();
+            syncShopSubOptions();
         }
 
         // ===== Salin link undangan =====

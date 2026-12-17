@@ -32,6 +32,7 @@ class GameController extends Controller
     private const STEAL_BREAK_MS = 6500;   // roda Steal berputar (sekitar 4 detik) lalu hasilnya
     private const KW_BREAK_MS = 5500;      // roda "Double Point" (KW) berputar setelah tebakan benar, lalu hasilnya
     private const EVENTS_KEPT = 30;        // event terakhir yang disimpan di room (lihat addEvent)
+    private const TURN_TIME_LIMIT_MAX = 300; // batas waktu giliran terlama yang bisa dipilih host (detik)
 
     protected $mainService;
 
@@ -129,11 +130,13 @@ class GameController extends Controller
         return [
             'packs' => array_values(array_filter((array) ($saved['packs'] ?? []), 'is_string')),
             'rounds' => isset($saved['rounds']) ? (int) $saved['rounds'] : null,
-            'turnTimeLimit' => (int) ($saved['turnTimeLimit'] ?? 0),
+            'turnTimeLimit' => min(self::TURN_TIME_LIMIT_MAX, max(0, (int) ($saved['turnTimeLimit'] ?? 0))),
             'shuffleEachRound' => (bool) ($saved['shuffleEachRound'] ?? false),
             // Toko: di lobby bawaannya aktif (beda dengan game yang sudah berjalan tanpa shopEnabled, lihat ShopItems::enabledIn)
             'shopEnabled' => (bool) ($saved['shopEnabled'] ?? true),
             'maxItems' => in_array((int) ($saved['maxItems'] ?? 0), ShopItems::maxItemsOptions(), true) ? (int) $saved['maxItems'] : ShopItems::defaultMaxItems(),
+            // Boleh belanja saat giliran sendiri: di lobby bawaannya boleh
+            'shopBuyOwnTurn' => (bool) ($saved['shopBuyOwnTurn'] ?? true),
         ];
     }
 
@@ -163,9 +166,10 @@ class GameController extends Controller
             'packs' => ['nullable', 'array', 'max:100'],
             'packs.*' => ['string', 'max:100'],
             'rounds' => ['nullable', 'integer', 'min:1', 'max:16'],
-            'turnTimeLimit' => ['nullable', 'integer', 'min:0', 'max:600'],
+            'turnTimeLimit' => ['nullable', 'integer', 'min:0', 'max:' . self::TURN_TIME_LIMIT_MAX],
             'shuffleEachRound' => ['nullable', 'boolean'],
             'shopEnabled' => ['nullable', 'boolean'],
+            'shopBuyOwnTurn' => ['nullable', 'boolean'],
             'maxItems' => ['nullable', 'integer', Rule::in(ShopItems::maxItemsOptions())],
         ]);
         if ($validator->fails()) {
@@ -194,6 +198,7 @@ class GameController extends Controller
                 'shuffleEachRound' => (bool) ($validated['shuffleEachRound'] ?? false),
                 'shopEnabled' => (bool) ($validated['shopEnabled'] ?? true),
                 'maxItems' => isset($validated['maxItems']) ? (int) $validated['maxItems'] : ShopItems::defaultMaxItems(),
+                'shopBuyOwnTurn' => (bool) ($validated['shopBuyOwnTurn'] ?? true),
             ];
 
             return response()->json(['success' => true, 'settings' => $this->lobbySettingsForBrowser($room)], 200);
@@ -348,7 +353,7 @@ class GameController extends Controller
                 'nullable',
                 'integer',
                 'min:0',
-                'max:600',
+                'max:' . self::TURN_TIME_LIMIT_MAX,
             ],
             // Checkbox "Acak Urutan Tiap Ronde": kalau tidak dicentang, field-nya tidak terkirim sama sekali
             'acakUrutan' => [
@@ -365,11 +370,16 @@ class GameController extends Controller
                 'integer',
                 Rule::in(ShopItems::maxItemsOptions()),
             ],
+            // "Belanja saat giliran sendiri": juga dengan hidden input "0" sebelum checkbox-nya
+            'beliSaatGiliran' => [
+                'nullable',
+                'boolean',
+            ],
         ], [
             'maksItem.in' => 'Pilih jumlah maksimal item dari pilihan yang ada.',
             'batasWaktu.integer' => 'Batas waktu harus berupa angka bulat (detik).',
             'batasWaktu.min' => 'Batas waktu minimal 0 detik (0 = tanpa batas waktu).',
-            'batasWaktu.max' => 'Batas waktu maksimal 600 detik.',
+            'batasWaktu.max' => 'Batas waktu maksimal ' . self::TURN_TIME_LIMIT_MAX . ' detik.',
         ]);
 
         $shuffled_words = $this->words_shuffler($validated['wordsList']); // Shuffle words list
@@ -396,6 +406,7 @@ class GameController extends Controller
             $room['shuffleEachRound'] = (bool) ($validated['acakUrutan'] ?? false);
             $room['shopEnabled'] = (bool) ($validated['tokoItem'] ?? true);
             $room['maxItems'] = isset($validated['maksItem']) ? (int) $validated['maksItem'] : ShopItems::defaultMaxItems();
+            $room['shopBuyOwnTurn'] = (bool) ($validated['beliSaatGiliran'] ?? true);
             ItemEffects::initPlayers($room);
             $room['lobbySettings'] = [
                 'packs' => array_values($validated['wordsList']),
@@ -404,6 +415,7 @@ class GameController extends Controller
                 'shuffleEachRound' => $room['shuffleEachRound'],
                 'shopEnabled' => $room['shopEnabled'],
                 'maxItems' => $room['maxItems'],
+                'shopBuyOwnTurn' => $room['shopBuyOwnTurn'],
             ];
             $room['startTime'] = now('Asia/Jakarta')->toDateTimeString();
 
@@ -679,6 +691,7 @@ class GameController extends Controller
                 'enabled' => ShopItems::enabledIn($room),
                 'max_items' => ShopItems::maxItems($room),
                 'can_buy' => $this->shopBuyRefusal($room, $me) === null,
+                'buy_own_turn' => $this->shopBuyOwnTurn($room),
                 'my_score' => (int) ($myPlayer['score'] ?? 0),
                 'my_items' => (object) array_filter(array_map('intval', (array) ($myPlayer['items'] ?? [])), fn ($count) => $count > 0),
                 'my_effects' => ItemEffects::effects($myPlayer),
@@ -1328,11 +1341,21 @@ class GameController extends Controller
         return null;
     }
 
-    // Alasan tidak bisa belanja sekarang (aturan umum, tanpa harga / isi tas), atau null. Belanja hanya di luar giliran sendiri.
+    // Boleh belanja saat giliran sendiri (pengaturan host). Game yang dimulai sebelum pengaturan ini ada: tidak boleh, seperti dulu.
+    private function shopBuyOwnTurn(array $room): bool
+    {
+        return (bool) ($room['shopBuyOwnTurn'] ?? false);
+    }
+
+    // Alasan tidak bisa belanja sekarang (aturan umum, tanpa harga / isi tas), atau null. Kalau host mematikan
+    // "Belanja saat giliran sendiri", belanja hanya di luar giliran sendiri.
     private function shopBuyRefusal(array $room, string $playerId): ?string
     {
         if ($refusal = $this->shopRefusal($room, $playerId)) {
             return $refusal;
+        }
+        if ($this->shopBuyOwnTurn($room)) {
+            return null;
         }
 
         $round = end($room['roundsData']);
